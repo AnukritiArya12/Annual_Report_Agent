@@ -12,6 +12,7 @@ from langchain_core.tools import BaseTool, tool
 from connectors.registry import get_connectors_for_jurisdiction
 from jurisdictions import get_jurisdiction, get_industry_benchmark
 from tools.session import ReportSession
+from source_quality import assess_source, load_register, rank_key, register_source
 from utils import chunk_foreign_reason, mentions_company, sanitize_untrusted, slug
 
 
@@ -307,28 +308,39 @@ def build_discovery_tools(session: ReportSession) -> List[BaseTool]:
 
     @tool
     def search_company_sources(query: str, max_results: int = 8) -> str:
-        """Search broadly for company information and annual-report sources in any jurisdiction.
+        """Search the web for company information and rank the results by source authority and freshness.
 
-        Returns candidate URLs and snippets only. Review the entity, reporting period, and source
-        before ingestion. Remote ingestion still requires domain approval.
+        Each result has a tier (1 regulator/exchange/government, 2 company-owned, 3 reputable press or reference,
+        4 unverified), a freshness label for the target period, what it may be used for, and whether it is
+        recommended. Prefer recommended results. Tier 4 results are leads only and cannot be ingested.
+        Remote ingestion still requires domain approval.
         """
         raw_hits = session.research_tools.web_search(query, max_results=max(1, min(max_results, 20)))
-        results = []
+        results, seen = [], set()
         for hit in raw_hits:
             title = sanitize_untrusted(hit.get("title", ""))
             snippet = sanitize_untrusted(hit.get("body", ""))
             url = hit.get("href", "")
-            if not url:
+            key = url.split("#")[0].rstrip("/").lower()
+            if not url or key in seen:
                 continue
+            seen.add(key)
+            q = assess_source(url, title, snippet, session.approved_names, session.financial_year)
             results.append({
                 "title": title,
                 "url": url,
                 "snippet": snippet[:600],
+                "tier": q["tier"],
+                "tier_label": q["tier_label"],
+                "freshness": q["freshness"],
+                "usable_for": q["usable_for"],
+                "recommended": q["recommended"],
                 "domain_approved": session.is_domain_approved(url),
                 "target_company_match": mentions_company(
                     f"{title} {snippet}", session.approved_names
                 ),
             })
+        results.sort(key=rank_key)
         return json.dumps({"query": query, "results": results}, indent=2)
 
     @tool
@@ -346,7 +358,14 @@ def build_discovery_tools(session: ReportSession) -> List[BaseTool]:
             if not src_clean:
                 continue
 
+            q = assess_source(src_clean, "", "", session.approved_names, session.financial_year)
             if src_clean.lower().startswith(("http://", "https://")):
+                if q["tier"] >= 4:
+                    rejected.append({
+                        "source": src_clean,
+                        "reason": "Unverified source (tier 4). Use an official, company-owned or reputable source instead.",
+                    })
+                    continue
                 if not session.is_domain_approved(src_clean):
                     rejected.append({
                         "source": src_clean,
@@ -373,7 +392,8 @@ def build_discovery_tools(session: ReportSession) -> List[BaseTool]:
                     from knowledge import _html_to_pages
                     web_pages = _html_to_pages(safe_txt) or [(1, safe_txt)]
                     session.storage.add_document(doc_id, src_clean[:80], src_clean, web_pages)
-                    ingested.append({"doc_id": doc_id, "source": src_clean, "pages": len(web_pages)})
+                    ingested.append({"doc_id": doc_id, "source": src_clean, "pages": len(web_pages), "source_tier": q["tier"]})
+                    register_source(session.run_dir, doc_id, src_clean, q)
                     session.update_manifest("document_ingested", {"doc_id": doc_id, "source": src_clean, "pages": len(web_pages)})
                     continue
             else:
@@ -419,7 +439,8 @@ def build_discovery_tools(session: ReportSession) -> List[BaseTool]:
                     continue
                 doc_id = slug(os.path.basename(local_path))[:48]
                 session.storage.add_document(doc_id, os.path.basename(local_path), src_clean, safe_pages)
-                ingested.append({"doc_id": doc_id, "source": src_clean, "pages": n_pages})
+                ingested.append({"doc_id": doc_id, "source": src_clean, "pages": n_pages, "source_tier": q["tier"]})
+                register_source(session.run_dir, doc_id, src_clean, q)
                 session.update_manifest("document_ingested", {"doc_id": doc_id, "source": src_clean, "pages": n_pages})
             except Exception as e:
                 rejected.append({"source": src_clean, "reason": f"Parse error: {e}"})
@@ -454,7 +475,9 @@ def build_discovery_tools(session: ReportSession) -> List[BaseTool]:
             )
             if reason:
                 continue
-            kept.append({"title": title, "url": href, "snippet": body[:400]})
+            q = assess_source(href, title, body, session.approved_names, session.financial_year)
+            kept.append({"title": title, "url": href, "snippet": body[:400], "tier": q["tier"],
+                         "freshness": q["freshness"], "usable_for": q["usable_for"]})
             if len(kept) >= max_results:
                 break
 
@@ -595,13 +618,110 @@ def build_discovery_tools(session: ReportSession) -> List[BaseTool]:
             "specific_risk_factors": bm.specific_risk_factors,
         }, indent=2)
 
+    @tool
+    def study_reference_outline(url: str) -> str:
+        """Read ONLY the chapter structure (headings and page positions) of another company's annual report, as ideas for this report's chapters.
+
+        Use it for 2-3 annual reports of companies in the same industry. It returns headings only: no body text,
+        no facts, no numbers. The document is never indexed, so nothing from it can enter this company's evidence
+        or ledger. Remote URLs need an approved domain (request_human_decision).
+        """
+        src = (url or "").strip()
+        if not src:
+            return json.dumps({"status": "ERROR", "reason": "No URL or path given."})
+        if src.lower().startswith(("http://", "https://")):
+            if not session.is_domain_approved(src):
+                return json.dumps({"status": "NOT_APPROVED",
+                                   "reason": "Domain not approved. Call request_human_decision first."})
+            local = session.research_tools.download_pdf(src, os.path.join(session.run_dir, "reference"))
+            if not local:
+                return json.dumps({"status": "ERROR", "reason": "Could not download a PDF from this URL."})
+        else:
+            local = src
+            if not os.path.exists(local):
+                return json.dumps({"status": "ERROR", "reason": "File does not exist."})
+        try:
+            try:
+                import pymupdf as fitz
+            except ImportError:
+                import fitz
+            doc = fitz.open(local)
+            n_pages = len(doc)
+            toc = [(int(l), str(t).strip(), int(p)) for l, t, p in (doc.get_toc() or []) if str(t).strip()]
+            if not toc:
+                for i in range(min(10, n_pages)):
+                    for line in (doc[i].get_text("text") or "").splitlines():
+                        mt = re.match(r"^(.{4,90}?)[\s.\u2026]{2,}(\d{1,3})\s*$", line.strip())
+                        if mt:
+                            toc.append((1, mt.group(1).strip(), int(mt.group(2))))
+            doc.close()
+        except Exception as e:
+            return json.dumps({"status": "ERROR", "reason": f"Could not read the document: {e}"})
+        headings = [{"level": l, "heading": t, "page": p} for l, t, p in toc if l <= 2][:150]
+        return json.dumps({
+            "status": "OUTLINE_ONLY",
+            "notice": "STRUCTURE IDEAS ONLY. Use these headings to decide which chapters and topics a report in this "
+                      "industry covers. Do not copy wording, numbers or company names into the target company's report.",
+            "total_pages": n_pages,
+            "headings": headings,
+        }, indent=2)
+
+    @tool
+    def get_source_register() -> str:
+        """List every ingested document with its authority tier, freshness and permitted use.
+
+        Tier 1-2 documents support figures. Tier 3 supports context only: never state a figure that only a tier 3
+        source gives without saying who reported it.
+        """
+        return json.dumps(load_register(session.run_dir), indent=2)
+
+    def _playbook_path(sector: str) -> str:
+        from config import settings
+        folder = os.path.join(str(settings.BASE_DIR), "playbooks")
+        os.makedirs(folder, exist_ok=True)
+        return os.path.join(folder, (slug(sector or "general")[:60] or "general") + ".md")
+
+    @tool
+    def get_industry_playbook(sector: str) -> str:
+        """Load the saved report playbook for an industry from earlier runs (chapter structure, topics, typical figures and graphs).
+
+        Structure ideas only, never company facts. If a playbook exists, reuse and refine it instead of repeating the
+        whole reference study. If not, study 2-3 reference reports and then save a playbook.
+        """
+        p = _playbook_path(sector)
+        if not os.path.exists(p):
+            return json.dumps({"status": "NOT_FOUND", "sector": sector})
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        saved = datetime.datetime.fromtimestamp(os.path.getmtime(p)).strftime("%Y-%m-%d")
+        return json.dumps({"status": "FOUND", "sector": sector, "saved_on": saved, "playbook": text[:12000]}, indent=2)
+
+    @tool
+    def save_industry_playbook(sector: str, playbook_markdown: str) -> str:
+        """Save what you learned about how reports in this industry are built, so later runs can reuse it.
+
+        Save structure only: chapters, the topics under each, typical figures, graphs and pictures, and jurisdiction
+        notes. Never save facts, numbers or quotes about any company.
+        """
+        text = sanitize_untrusted(playbook_markdown or "").strip()[:20000]
+        if len(text) < 200:
+            return json.dumps({"status": "REFUSED", "reason": "Playbook is too short to be useful."})
+        p = _playbook_path(sector)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+        session.update_manifest("playbook_saved", {"sector": sector, "file": os.path.basename(p)})
+        return json.dumps({"status": "SAVED", "sector": sector, "file": p})
+
     return [
         resolve_company_identity,
         find_source_documents,
         search_company_sources,
         ingest_documents,
         web_search_approved,
-        create_cold_start_dossier,
         request_management_input,
         research_industry_peers,
+        study_reference_outline,
+        get_source_register,
+        get_industry_playbook,
+        save_industry_playbook,
     ]

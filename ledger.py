@@ -162,12 +162,12 @@ class FactsLedger:
         added_count = 0
 
         patterns_map = {
-            "revenue": [r"revenue", r"turnover", r"sales", r"total\s+income"],
+            "revenue": [r"revenue", r"turnover", r"(?:total\s+)?net\s+sales", r"total\s+sales", r"total\s+income"],
             "operating_profit": [r"operating\s+profit", r"ebit", r"operating\s+income"],
             "net_profit": [r"net\s+profit", r"net\s+income", r"profit\s+for\s+the\s+(?:period|year)"],
             "total_assets": [r"total\s+assets"],
             "total_liabilities": [r"total\s+liabilities"],
-            "shareholders_equity": [r"shareholders\s+equity", r"total\s+equity", r"equity\s+capital", r"initial\s+capital"],
+            "shareholders_equity": [r"(?:share|stock)holders['’]?\s+equity", r"total\s+equity", r"equity\s+capital", r"initial\s+capital"],
             "cash_and_equivalents": [r"cash\s+and\s+equivalents", r"cash\s+and\s+bank", r"cash\s+at\s+bank", r"closing\s+cash"],
             "total_debt": [r"total\s+debt", r"borrowings"],
             "earnings_per_share": [r"earnings\s+per\s+share", r"eps"],
@@ -191,9 +191,15 @@ class FactsLedger:
                 # Deterministic regex extraction (no LLM: numbers must come from the document text)
                 pats = patterns_map.get(metric_key, [metric_key.replace("_", r"\s+")])
                 for p in pats:
-                    m = re.search(rf"(?:[-*]\s*)?(?:\*\*)?\b({p})\b(?:\*\*)?\s*[:|=]\s*([^\n\r]+)", chunk_text, re.IGNORECASE)
-                    if not m:
-                        m = re.search(rf"\|\s*({p})\s*\|\s*([^|\n\r]+)", chunk_text, re.IGNORECASE)
+                    cands = list(re.finditer(rf"(?:[-*]\s*)?(?:\*\*)?\b({p})\b(?:\*\*)?[ \t]*[:|=][ \t]*([^\n\r]+)", chunk_text, re.IGNORECASE))
+                    cands += list(re.finditer(rf"\|\s*({p})\s*\|\s*([^|\n\r]+)", chunk_text, re.IGNORECASE))
+                    m = None
+                    for c in cands:
+                        v = c.group(2).split("|")[0].strip().strip("*").strip()
+                        # skip headings, empty cells and percentages: only a real number (or an auditor name) is a fact
+                        if metric_key == "statutory_auditor" or (clean_number(v) is not None and "%" not in v):
+                            m = c
+                            break
                     if m:
                         val_str = m.group(2).split("|")[0].strip().strip("*").strip()
                         extracted_data = {

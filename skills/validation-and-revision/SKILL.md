@@ -1,67 +1,39 @@
 ---
 name: validation-and-revision
-description: Multi-tier auditing protocol covering section quality, entity leakage prevention, financial statement arithmetic, compliance auditing, and multi-format document assembly.
+description: How to review the drafted chapters before assembly (numbers, source quality, originality against the evidence, entity leakage, repetition, structure, disclosure coverage), run the fix loop, and check the final files. Use in Phase 5 and Phase 6, and whenever a chapter fails a check.
 ---
 
-# Validation, Auditing & Report Assembly Skill
+# Validation, Revision and Final Checks
 
-## Objective
-Audit all drafted sections for factual accuracy, consistency, zero competitor leakage, and mathematical integrity before compiling the final multi-format corporate annual report (Markdown, DOCX, and PDF).
+The auditor checks and reports. Writers fix. Record results in `notes/04_review.md`.
 
----
+## Checks for every chapter
+1. **`check_section`** with `evidence_excerpts`: length, blank table cells, repetition against earlier chapters (limit `MAX_SECTION_OVERLAP`, default 35%), mismatches with the ledger, arithmetic, entities.
+2. **`check_entities`**: other organisations that should not be there.
+3. **`verify_financials`**: table sums and accounting equations, for chapters with tables.
+4. **Originality against the evidence.** No tool does this, so do it by reading. For each chapter take 3 sentences, run `search_evidence` on their key phrases and compare. A sentence that repeats about 10 or more consecutive source words, and is not a figure, name or short quote, must be rewritten. Also reject chapters that follow one source's sentence order throughout.
+5. **Source quality** with `get_source_register`: figures rest on tier 1-2 sources; tier 3 statements are attributed; prior-year or stale sources are used only for comparison; no source cited that was not retrieved.
+6. **Consistency across chapters:** headline figures (revenue, profit, headcount, dates, names of leaders) are identical everywhere and match `get_canonical_facts`.
+7. **Visuals:** every graph and picture line comes from `make_data_chart` or `fetch_image`, has a caption and shows its source or credit, and the file exists in the run folder. No hand-written image links.
+8. **Structure:** every chapter in `notes/02_outline.md` has a draft. Each draft starts with `## `, ends with a `*Sources:` line, has no empty sub-headings, and does not promise tables that are absent.
+9. **Disclosure coverage:** `check_regulatory_coverage(sector)` gives candidates, not requirements, and cannot certify compliance. Add a topic only if evidence exists. Otherwise it stays a gap line.
+10. **Invented content:** no unsourced quotes, awards, counts or statistics. Gap lines are used exactly as "Not disclosed in the sources reviewed / Not provided by management".
 
-## 1. Multi-Tier Auditing Protocol
+## Report format in `notes/04_review.md`
+```
+## 05_people_and_culture   PASS | FIX
+- [HIGH] para 2 repeats source wording (p.12) -> rewrite
+- [MED] headcount 600,000 here, 601,546 in 01_profile -> align to ledger
+- [LOW] heading "Outlook" is empty -> remove
+```
+Severity: HIGH = wrong or copied or invented content; MED = inconsistency or missing source; LOW = style.
 
-### Tier 1: Section-Level Quality Check
-- Run `check_section(markdown=..., section_name="<slug>", evidence_excerpts=[...])` on every drafted chapter.
-- **Verifies**:
-  - Minimum substantive depth (detects empty or stub sections).
-  - Repetition and redundancy (flags >15% shingle overlap with earlier drafted sections).
-  - Table integrity (flags blank or malformed cells).
-  - Numeric alignment with canonical facts ledger.
+## Fix loop
+Send each HIGH and MED finding to the writer that owns the chapter (`section_writer` or `financial_analyst`) with the finding text. They fix, re-save and re-check. Maximum two rounds per chapter. After that keep the best version and list the remaining issue in the final message. Do not loop, to save quota.
 
-### Tier 2: Entity Isolation & Anti-Leakage Check
-- Run `check_entities(markdown=...)` on the corporate profile and all drafted chapters.
-- **Verifies**:
-  - Prevents accidental copying of peer company names, competitor metrics, or unrelated entities into the target company's report.
-  - Ensures peer benchmarks are strictly quarantined and labeled as external context.
-
-### Tier 3: Financial Statement Arithmetic Audit
-- Run `verify_financials(markdown=...)` on all sections containing financial tables.
-- **Verifies**:
-  - Addition and subtraction across rows and columns.
-  - Balance Sheet accounting identity: $\text{Assets} = \text{Liabilities} + \text{Equity}$.
-  - Income Statement flow: $\text{Revenue} - \text{Expenses} = \text{Net Profit}$.
-  - For Banks: $\text{Interest Earned} - \text{Interest Expended} = \text{Net Interest Income (NII)}$.
-
-### Tier 4: Regulatory & Statutory Coverage Review
-- Call `check_regulatory_coverage(sector="<industry>")` to benchmark drafted topics against mandatory disclosure checklists (e.g. SEC 10-K, India Companies Act 2013, Basel III, ESG).
-- Treat missing items as candidates: include them if evidence exists, or explicitly note them as `"Not disclosed in the sources reviewed / Not provided by management"`.
-
-### Tier 5: Subagent Compliance Review
-- Delegate full report audit to `compliance_auditor` subagent:
-  `task(subagent_type="compliance_auditor", prompt="Audit drafted sections for numeric consistency, unsupported claims, and formatting...")`
-
----
-
-## 2. Multi-Format Report Assembly
-
-Once all sections pass validation:
-
-1. **Generate Real Visual Charts**:
-   - Call `make_charts(include=True)`.
-   - Generates authentic trend charts (Revenue, Net Income, Asset Quality) saved as PNG files.
-   - If fewer than 2 data points exist, chart fabrication is suppressed to maintain truthfulness.
-
-2. **Assemble the Final Report**:
-   - Call `assemble_report(section_files=[...])`.
-   - If `section_files` is omitted, the tool automatically discovers and sequences all markdown drafts from `drafts/*.md`.
-   - **Outputs Generated**:
-     - `annual_report.md` (Clean, standardized Markdown)
-     - `annual_report.docx` (Executive Word document with formal styling, tables, headers, and footers)
-     - `annual_report.pdf` (Publication-grade PDF with table of contents, running headers, and page numbers)
-
-3. **Page Limit Management**:
-   - If `PAGE_LIMIT_EXCEEDED` is flagged:
-     - Review sections for verbosity and redundancy.
-     - Trim unnecessary filler, summarize verbose paragraphs, and reassemble.
+## Final checks (Phase 6)
+1. `make_charts(include=True)`. A chart needs at least two real data points, so none may be produced.
+2. `assemble_report(section_files=[], include_facts_appendix=True)`. It reads every file in `drafts/`.
+3. Confirm `<company>_<fy>.md`, `.docx` and `.pdf` exist in the run folder. The PDF has a table of contents with page numbers. The DOCX has a Word table-of-contents field (right-click it and choose "Update Field").
+4. `PAGE_LIMIT_EXCEEDED`: remove repetition and verbose passages, then assemble again.
+5. Send the final message described in `annual-report-workflow`.

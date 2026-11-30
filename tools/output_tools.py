@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import math
-from typing import List, Optional
+from typing import Dict, List, Optional
 from langchain_core.tools import BaseTool, tool
 
 from assembler import ReportAssembler
@@ -290,4 +290,120 @@ def build_output_tools(session: ReportSession) -> List[BaseTool]:
             "decision": decision_record,
         }, indent=2)
 
-    return [save_section_draft, make_charts, assemble_report, request_human_decision]
+    @tool
+    def make_data_chart(
+        title: str,
+        chart_type: str,
+        labels: List[str],
+        series: Dict[str, List[float]],
+        unit: str,
+        source_chunk_ids: List[str],
+        caption: str = "",
+    ) -> str:
+        """Draw a graph (bar, barh, line or pie) from figures found in retrieved evidence; returns Markdown to embed.
+
+        Every value must appear literally in one of the cited chunks (source_chunk_ids from search_evidence results),
+        otherwise the chart is refused. Use the numbers exactly as the source states them, and name the unit.
+
+        Args:
+            title: Chart title, including unit and period.
+            chart_type: 'bar' (grouped columns), 'barh' (ranked horizontal bars), 'line' (trend) or 'pie' (shares of a whole).
+            labels: Category or period labels, 2-12 items.
+            series: {"series name": [one value per label]}. Exactly one series for barh and pie; up to 4 otherwise.
+            unit: Unit and currency of the values, for example 'INR crore'.
+            source_chunk_ids: chunk_id values (from search_evidence) that contain the figures.
+            caption: One sentence on what the chart shows.
+        """
+        import re
+        import sqlite3
+        from charts import number_in_text, render_data_chart
+
+        ct = (chart_type or "").strip().lower()
+        if ct not in ("bar", "barh", "line", "pie"):
+            return json.dumps({"status": "REFUSED", "reason": "chart_type must be bar, barh, line or pie."})
+        if not (2 <= len(labels) <= 12) or not series or len(series) > 4:
+            return json.dumps({"status": "REFUSED", "reason": "Need 2-12 labels and 1-4 series."})
+        if ct in ("barh", "pie") and len(series) != 1:
+            return json.dumps({"status": "REFUSED", "reason": f"{ct} takes exactly one series."})
+        for name, vals in series.items():
+            if len(vals) != len(labels):
+                return json.dumps({"status": "REFUSED", "reason": f"Series '{name}' needs {len(labels)} values."})
+            if ct == "pie" and any(v <= 0 for v in vals):
+                return json.dumps({"status": "REFUSED", "reason": "Pie charts need positive values."})
+        texts, titles = [], []
+        with sqlite3.connect(session.storage.db_path, timeout=30) as conn:
+            for cid in source_chunk_ids or []:
+                row = conn.execute("SELECT text, doc_title FROM chunks WHERE chunk_id = ?", (cid,)).fetchone()
+                if row:
+                    texts.append(row[0] or "")
+                    titles.append(row[1] or "")
+        if not texts:
+            return json.dumps({"status": "REFUSED", "reason": "No cited chunk was found. Pass chunk_id values from search_evidence."})
+        joined = "\n".join(texts)
+        bad = [{"series": n, "label": labels[i], "value": v}
+               for n, vals in series.items() for i, v in enumerate(vals) if not number_in_text(v, joined)]
+        if bad:
+            return json.dumps({"status": "REFUSED",
+                               "reason": "These values do not appear in the cited chunks. Use the exact figures from the source.",
+                               "unverified_values": bad})
+        fname = f"fig_{slug(title)[:40]}.png"
+        render_data_chart(ct, title, labels, series, unit, os.path.join(session.run_dir, fname))
+        src = ", ".join(dict.fromkeys(t for t in titles if t)) or "company evidence"
+        alt = re.sub(r"[\[\]()]", "", f"{title}. {caption} Source: {src}".strip())
+        session.update_manifest("chart_created", {"file": fname, "chunks": list(source_chunk_ids)})
+        return json.dumps({"status": "CREATED", "file": fname, "markdown": f"![{alt}]({fname})"}, indent=2)
+
+    @tool
+    def fetch_image(url: str, caption: str, credit: str = "") -> str:
+        """Download ONE picture for the report from a permitted source; returns Markdown to embed.
+
+        Allowed: pictures from the company's own website or an official regulator/exchange site (domain must be approved),
+        and Wikimedia Commons pictures (upload.wikimedia.org/wikipedia/commons/..., JPEG/PNG; for a logo use the PNG
+        thumbnail URL). Not allowed: any other site, search-engine thumbnails, social media, Wikipedia's local
+        fair-use images. Use sparingly, only for pictures that matter: logo, headquarters, leadership, flagship
+        products, facilities. At most 12 pictures per report.
+
+        Args:
+            url: Direct image URL.
+            caption: What the picture shows (one sentence).
+            credit: Optional credit line; a default is added from the source.
+        """
+        import re
+        import requests
+        from charts import process_image_bytes
+        from config import settings
+        from source_quality import image_policy
+
+        u = (url or "").strip()
+        if not u.lower().startswith(("http://", "https://")):
+            return json.dumps({"status": "REFUSED", "reason": "Give a direct http(s) image URL."})
+        allowed, note = image_policy(u, session.approved_names)
+        if not allowed:
+            return json.dumps({"status": "REFUSED", "reason": note})
+        if not session.is_domain_approved(u):
+            return json.dumps({"status": "REFUSED", "reason": "Domain not approved. Call request_human_decision first."})
+        existing = [f for f in os.listdir(session.run_dir) if f.startswith("img_") and f.endswith(".jpg")]
+        if len(existing) >= 12:
+            return json.dumps({"status": "REFUSED", "reason": "Picture limit (12) reached."})
+        try:
+            r = requests.get(u, headers={"User-Agent": settings.SEC_USER_AGENT}, timeout=30, stream=True)
+            r.raise_for_status()
+            if not r.headers.get("content-type", "").lower().startswith("image/"):
+                return json.dumps({"status": "REFUSED", "reason": "The URL did not return an image."})
+            data, size = b"", 0
+            for chunk in r.iter_content(chunk_size=1 << 16):
+                size += len(chunk)
+                if size > 8 * 1024 * 1024:
+                    return json.dumps({"status": "REFUSED", "reason": "Image larger than 8 MB."})
+                data += chunk
+            base = os.path.join(session.run_dir, f"img_{len(existing) + 1:02d}_{slug(caption)[:30]}")
+            path, dims = process_image_bytes(data, base)
+        except Exception as e:
+            return json.dumps({"status": "REFUSED", "reason": f"Could not use this image: {e}"})
+        credit_line = (credit or note).strip()
+        alt = re.sub(r"[\[\]()]", "", f"{caption}. {credit_line}")
+        session.update_manifest("image_added", {"file": os.path.basename(path), "source": u, "credit": credit_line})
+        return json.dumps({"status": "CREATED", "file": os.path.basename(path), "size": list(dims),
+                           "markdown": f"![{alt}]({os.path.basename(path)})"}, indent=2)
+
+    return [save_section_draft, make_charts, make_data_chart, fetch_image, assemble_report, request_human_decision]

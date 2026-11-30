@@ -211,6 +211,8 @@ class ReportAssembler:
                 self._docx_table(doc, b[1], b[2], parse_xml, nsdecls, Inches, Pt, RGBColor, WD_TABLE_ALIGNMENT, add_runs)
             elif kind == "image":
                 alt, img_path = b[1], b[2]
+                if not os.path.isabs(img_path):
+                    img_path = os.path.join(os.path.dirname(os.path.abspath(markdown_file)), img_path)
                 if os.path.exists(img_path):
                     try:
                         doc.add_picture(img_path, width=Inches(5.8))
@@ -404,11 +406,18 @@ class ReportAssembler:
                 story.append(Spacer(1, 8))
             elif kind == "image":
                 alt, img_path = b[1], b[2]
+                if not os.path.isabs(img_path):
+                    img_path = os.path.join(os.path.dirname(os.path.abspath(markdown_file)), img_path)
                 if os.path.exists(img_path):
                     try:
                         from reportlab.platypus import Image as RLImage
+                        from PIL import Image as PILImage
+                        iw, ih = PILImage.open(img_path).size
+                        w_pt, h_pt = avail, avail * ih / iw
+                        if h_pt > 360:
+                            w_pt, h_pt = 360 * iw / ih, 360
                         story.append(Spacer(1, 8))
-                        story.append(RLImage(img_path, width=avail, height=avail * 0.52))
+                        story.append(RLImage(img_path, width=w_pt, height=h_pt))
                         if alt:
                             story.append(safe_para(f"<i>Figure: {alt}</i>", S["quote"]))
                         story.append(Spacer(1, 8))

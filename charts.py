@@ -246,3 +246,121 @@ def generate_all_report_charts(ledger: FactsLedger, storage: Any, output_dir: st
     if c2:
         charts.append(c2)
     return charts
+
+# ------------------------------------------------------------------------------
+# Evidence-verified charts and pictures (used by tools/output_tools.py)
+# ------------------------------------------------------------------------------
+def number_in_text(value: float, text: str) -> bool:
+    """True if `value` appears as a whole number in `text` (thousands separators of any style are ignored)."""
+    import re
+    t = (text or "").replace(",", "")
+    v = abs(float(value))
+    forms = {f"{v:.1f}", f"{v:.2f}", f"{v:.3f}", str(v).rstrip("0").rstrip(".")}
+    if v.is_integer():
+        forms.add(str(int(v)))
+    forms = {f for f in forms if f}
+    return any(re.search(rf"(?<![\d.]){re.escape(f)}(?!\d)", t) for f in forms)
+
+
+def render_data_chart(chart_type: str, title: str, labels: List[str], series: Dict[str, List[float]],
+                      unit: str, out_path: str) -> None:
+    """Render a bar / barh / line / pie chart. The caller has already verified every value against evidence."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from matplotlib.ticker import FuncFormatter
+    palette = ["#1E3A8A", "#059669", "#D97706", "#7C3AED", "#DC2626", "#0891B2", "#65A30D", "#DB2777",
+               "#475569", "#EA580C", "#0D9488", "#4F46E5"]
+    names = list(series.keys())
+
+    def fmt(v: float) -> str:
+        return f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}".rstrip("0").rstrip(".")
+
+    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=200)
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#F8FAFC")
+    if chart_type == "pie":
+        vals = series[names[0]]
+        wedges, _, autot = ax.pie(vals, labels=None, autopct="%1.1f%%", startangle=90, pctdistance=0.8,
+                                  colors=palette[:len(vals)], wedgeprops={"width": 0.45, "edgecolor": "white"})
+        for t in autot:
+            t.set_fontsize(8)
+            t.set_color("white")
+        ax.legend(wedges, [f"{l}: {fmt(v)}" for l, v in zip(labels, vals)], loc="center left",
+                  bbox_to_anchor=(1.0, 0.5), fontsize=8, frameon=False)
+        ax.set_aspect("equal")
+    elif chart_type == "barh":
+        vals = series[names[0]]
+        order = sorted(range(len(vals)), key=lambda i: vals[i], reverse=True)
+        ypos = list(range(len(order)))
+        bars = ax.barh(ypos, [vals[i] for i in order], color=palette[0], height=0.6)
+        ax.set_yticks(ypos)
+        ax.set_yticklabels([labels[i][:40] for i in order], fontsize=9)
+        ax.invert_yaxis()
+        top = max(vals) if vals else 1
+        for b in bars:
+            ax.text(b.get_width() + top * 0.01, b.get_y() + b.get_height() / 2, fmt(b.get_width()),
+                    va="center", fontsize=8, fontweight="bold", color="#1E293B")
+        ax.grid(axis="x", linestyle="--", alpha=0.5, color="#CBD5E1")
+    else:
+        x = list(range(len(labels)))
+        width = 0.8 / max(1, len(names))
+        for k, n in enumerate(names):
+            vals = series[n]
+            if chart_type == "line":
+                ax.plot(x, vals, marker="o", linewidth=2.4, color=palette[k % len(palette)], label=n)
+                for xi, v in zip(x, vals):
+                    ax.annotate(fmt(v), (xi, v), textcoords="offset points", xytext=(0, 8), ha="center",
+                                fontsize=8, color="#1E293B")
+            else:
+                pos = [xi - 0.4 + width * (k + 0.5) for xi in x]
+                bars = ax.bar(pos, vals, width=width * 0.92, color=palette[k % len(palette)], label=n)
+                for b in bars:
+                    ax.annotate(fmt(b.get_height()), (b.get_x() + b.get_width() / 2, b.get_height()),
+                                textcoords="offset points", xytext=(0, 3), ha="center", fontsize=7.5, color="#1E293B")
+        ax.set_xticks(x)
+        ax.set_xticklabels([l[:18] for l in labels], fontsize=9)
+        ax.grid(axis="y", linestyle="--", alpha=0.5, color="#CBD5E1")
+        ax.margins(y=0.15)
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+        if len(names) > 1:
+            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=min(4, len(names)), frameon=False, fontsize=8)
+    if chart_type != "pie":
+        if unit:
+            (ax.set_xlabel if chart_type == "barh" else ax.set_ylabel)(unit, fontsize=9, color="#334155")
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        for sp in ("left", "bottom"):
+            ax.spines[sp].set_color("#94A3B8")
+    ax.set_title(title, fontsize=11, fontweight="bold", color="#0F172A", pad=10)
+    plt.tight_layout()
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    plt.savefig(out_path, format="png", bbox_inches="tight")
+    plt.close(fig)
+
+
+def process_image_bytes(data: bytes, out_base: str, min_width: int = 300, max_side: int = 1600) -> Tuple[str, Tuple[int, int]]:
+    """Validate and normalise a downloaded picture; saves out_base + '.jpg'. Raises ValueError if unusable."""
+    from io import BytesIO
+    from PIL import Image
+    try:
+        Image.open(BytesIO(data)).verify()
+        im = Image.open(BytesIO(data))
+    except Exception as e:
+        raise ValueError(f"not a readable image ({e})")
+    if im.format not in ("JPEG", "PNG", "WEBP", "GIF"):
+        raise ValueError(f"unsupported image format {im.format} (use JPEG or PNG)")
+    if im.size[0] < min_width:
+        raise ValueError(f"image too small ({im.size[0]} px wide; need {min_width}+)")
+    if im.mode in ("RGBA", "LA", "P"):
+        im = im.convert("RGBA")
+        bg = Image.new("RGB", im.size, (255, 255, 255))
+        bg.paste(im, mask=im.split()[-1])
+        im = bg
+    else:
+        im = im.convert("RGB")
+    im.thumbnail((max_side, max_side))
+    path = out_base + ".jpg"
+    im.save(path, "JPEG", quality=88)
+    return path, im.size

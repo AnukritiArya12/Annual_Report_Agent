@@ -1,113 +1,47 @@
 ---
 name: financial-reporting
-description: Standards, workflows, accounting equations, and ledger verification for corporate and banking financial statements, ensuring zero numerical hallucinations and strict unit/currency accuracy.
+description: How to build and verify the facts ledger, present financial statements, ratios, management discussion and notes without numerical errors, and use sector-specific financial frameworks. Use in Phase 3, whenever a chapter contains a financial number, table or ratio, and for every financial chapter.
 ---
 
-# Financial Reporting & Statement Verification Skill
+# Financial Reporting (financial analyst)
 
-## Objective
-Extract, verify, and present financial performance with 100% arithmetic integrity and rigorous source attribution. Prevent hallucinated numbers, mismatched currencies, and incorrect statement structures across both commercial corporations and regulated financial institutions (banks).
+Code owns the numbers. You explain them.
 
----
+## 1. The ledger
+- Call `build_facts_ledger(force=True)`. It returns `facts_added`, `total_facts`, `conflicts` and `missing_core_keys`.
+- The ledger holds about 13 core metrics, one value for the target period, found by text matching. It can still capture the wrong thing (a percentage or a heading word). Before using a ledger value, open its cited chunk (`get_canonical_facts` gives `chunk_id` and `page`; read the chunk with `search_evidence`).
+- The ledger does not store currency or unit. Take them from the table header or text and always state them.
+- Conflicts: explain them (different scope, restated figure, different source) or disclose them. Never hide one.
 
-## 1. Core Workflow
+## 2. Statements
+- `get_statement_table(kind)` (`income_statement`, `balance_sheet`, `cash_flow`) may return a short highlights table built from the ledger or a full table from a filing. Check the heading. Never call a highlights table "the balance sheet".
+- For full statements find the table with `search_evidence` and reproduce it exactly, with its page.
+- If the statements are not in the evidence, say so. Do not rebuild them from memory.
 
-1. **Build Canonical Ledger**:
-   - Immediately after document ingestion, call `build_facts_ledger(force=True)`.
-   - Review `canonical_facts`, `missing_core_keys`, and `conflicts`.
-2. **Access Verified Data**:
-   - Call `get_canonical_facts()` to retrieve exact verified figures, reporting periods, and evidence chunk citations.
-   - Call `get_statement_table("income_statement" | "balance_sheet" | "cash_flow")` to retrieve pre-built statutory statement tables extracted directly from filings.
-3. **Currency & Unit Consistency**:
-   - Always state the currency (e.g. INR, USD, EUR, GBP) and magnitude scale (e.g. in Millions, in Billions, in Crores, in Thousands) prominently in every table header and text discussion.
-   - Never mix scales (e.g., combining Thousands with Millions without conversion).
-4. **Statement Arithmetic Verification**:
-   - Run `verify_financials(markdown_text)` on every drafted section that includes financial tables.
-   - Ensure the fundamental accounting equations hold.
+## 3. Adding a missed fact
+Call `record_verified_fact(key, value, period, source_doc_id, chunk_id, page, currency, unit)` only for a number you found in a retrieved chunk that the ledger missed. Use the `doc_id` and `chunk_id` from the search result and the core key names (`revenue`, `net_profit`, ...). Never record "Not disclosed", an estimate, a figure from memory, management answers or peer data.
 
----
+## 4. Periods, units, currency
+- Prior-period figures come from cited tables. If they are not in the evidence say "Not disclosed...". Never estimate.
+- Keep the source's number format (10,71,174 in Indian grouping equals 1,071,174). Do not mix lakh, crore, thousand and million without stating the conversion. Do not convert currency unless the source gives the rate.
+- Headline figures (revenue, profit) must be identical everywhere in the report.
 
-## 2. Sector-Specific Financial Frameworks
+## 5. Chapters you write
+- **Management discussion and analysis:** results and drivers, segment results, costs, liquidity and capital resources, capex, dividends, key ratios, outlook and risks. Explain why numbers moved, from the evidence.
+- **Financial statements:** the statements as reported, with scope and framework (consolidated or standalone, Ind AS, IFRS, US GAAP).
+- **Notes:** the policies and notes the evidence contains (revenue recognition, segments, borrowings, tax, EPS, contingencies, related parties, subsequent events).
+- **Five-year summary and shareholder information** when the evidence has them.
 
-### A. Commercial & Corporate Enterprises (Tech, Manufacturing, Retail, Energy)
-* **Income Statement Arc**:
-  - Revenue / Net Sales
-  - Less: Cost of Goods Sold (COGS) / Operating Costs
-  - **= Gross Profit**
-  - Less: SG&A, R&D, Depreciation & Amortization
-  - **= Operating Profit (EBIT / EBITDA)**
-  - Less: Finance Costs / Interest Expense
-  - Add: Other Income / Non-Operating Gain
-  - **= Profit Before Tax (PBT)**
-  - Less: Provision for Income Tax
-  - **= Profit After Tax (PAT) / Net Income**
-* **Balance Sheet Equation**:
-  $$\text{Total Assets} = \text{Total Liabilities} + \text{Shareholders' Equity}$$
-* **Cash Flow Statement**:
-  - Operating Cash Flow (CFO)
-  - Investing Cash Flow (CFI - CapEx, acquisitions)
-  - Financing Cash Flow (CFF - debt, equity, dividends)
-  - Net Change in Cash & Cash Equivalents
+## 6. Ratios
+Derive only from verified figures and show the formula and inputs: `ROE = Net profit (X) / Average equity (Y) = Z% [Derived]`.
 
----
+## 7. Sector frameworks
+- **Corporate:** revenue, operating profit (EBIT or EBITDA), profit before tax, net profit. Segments should add up to the group where the source says so. Conglomerates: each segment's revenue and EBITDA with its own growth.
+- **Bank:** interest earned and expended, NII, NIM, non-interest income, PPOP, provisions; CASA ratio; GNPA, NNPA, PCR; CRAR, CET1; LCR, NSFR. These are not in the ledger: take them from `search_evidence` with page citations. Never use COGS or inventory.
+- **IT services:** revenue by service line, vertical and geography, operating margin, headcount, attrition, utilisation, order book.
 
-### B. Banking & Regulated Financial Institutions
-**DO NOT use manufacturing or retail concepts (COGS, inventory, plant capacity, raw materials) for a bank.**
+## 8. Graphs
+Use `make_data_chart` with values copied exactly from cited chunks (same unit and format as the source). The ledger holds one period per metric, so take multi-year and segment series from tables found with `search_evidence`. If the tool refuses a value, fix it from the chunk. Never round, convert or estimate to make a chart work. See `visuals-and-figures`.
 
-* **Profit & Loss Statement (Form B / Banking Standard)**:
-  - **Interest Earned**: Interest/discount on advances/bills, income on investments, interest on balances with RBI/Central Bank.
-  - **Interest Expended**: Interest paid on deposits (savings, term, current), interest on borrowings.
-  - **= Net Interest Income (NII)**
-  - **Net Interest Margin (NIM)**: $\text{NIM} = \frac{\text{Net Interest Income}}{\text{Average Earning Assets}}$
-  - **Other / Non-Interest Income**: Commission, exchange, brokerage, profit on sale of investments, fees.
-  - **Total Operating Income (NII + Non-Interest Income)**
-  - Less: Operating Expenses (Employee costs, technology, branch overheads).
-  - **= Pre-Provision Operating Profit (PPOP)**
-  - Less: Provisions and Contingencies (NPA provisioning, standard asset provisions, tax).
-  - **= Net Profit (PAT)**
-
-* **Balance Sheet (Form A / Banking Standard)**:
-  - **Capital & Liabilities**:
-    1. Capital (Equity Share Capital)
-    2. Reserves & Surplus (Statutory Reserves, Capital Reserves)
-    3. Deposits (Demand Deposits, Savings Bank Deposits, Term Deposits) -> Calculate **CASA Ratio**: $\frac{\text{Current} + \text{Savings}}{\text{Total Deposits}}$
-    4. Borrowings (Refinancing, interbank borrowings, debt securities)
-    5. Other Liabilities & Provisions
-  - **Assets**:
-    1. Cash and Balances with Central Bank / Reserve Bank
-    2. Balances with Banks and Money at Call & Short Notice
-    3. Investments (Government Securities, Bonds, Equity)
-    4. Advances (Loans, CC/OD, term loans, bills purchased) -> Net of NPAs
-    5. Fixed Assets (Premises, IT infrastructure)
-    6. Other Assets
-
-* **Core Banking Prudential Metrics**:
-  - **Asset Quality**:
-    - Gross Non-Performing Assets (GNPA) & GNPA Ratio %
-    - Net Non-Performing Assets (NNPA) & NNPA Ratio %
-    - Provision Coverage Ratio (PCR) %
-    - Slippage Ratio %
-  - **Capital Adequacy (Basel III)**:
-    - Capital to Risk-Weighted Assets Ratio (CRAR) %
-    - Common Equity Tier 1 (CET1) Ratio %
-    - Tier 1 Capital Ratio % and Tier 2 Capital Ratio %
-  - **Liquidity & ALM**:
-    - Liquidity Coverage Ratio (LCR) %
-    - Net Stable Funding Ratio (NSFR) %
-
----
-
-## 3. Strict Verification & Anti-Hallucination Rules
-
-1. **No Estimated Prior-Year Figures**:
-   - If writing an inaugural report (`is_first_year=True`), write `N/A (First Year of Operations)` for previous year columns.
-   - Never generate fictitious prior-year numbers to fill a multi-year comparative column.
-2. **Missing Statement Items**:
-   - If a specific financial line item is missing from source files, do not fabricate a plausible estimate. State:
-     `"Not disclosed in the sources reviewed / Not provided by management"`.
-3. **Derived Calculations**:
-   - When calculating financial ratios (e.g. Return on Equity, Debt-to-Equity, Net Margin, Current Ratio), derive them strictly from verified ledger figures.
-   - Always state the formula and input numbers explicitly:
-     `"Return on Equity = Net Profit ($12.4M) / Average Equity ($82.0M) = 15.1% [Derived]"`.
-4. **Digit Verification**:
-   - When adding a new fact via `record_verified_fact(key, value, source_chunk_id)`, the tool performs automated digit checks against the source chunk text. Never attempt to bypass this verification.
+## 9. Before saving
+Run `verify_financials(markdown)` on every section with tables and fix every error. Then follow `section-writing` for saving and checking.

@@ -169,5 +169,3 @@ def extract_structured_statements(storage_engine) -> Dict[str, str]:
         pass
 
     return out
-
-

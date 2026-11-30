@@ -62,6 +62,12 @@ class ReportSession:
         if not self.approved_names and self.company_name:
             self.approved_names = [self.company_name]
         self._load_persisted_decisions()
+        drafts = os.path.join(self.run_dir, "drafts")
+        if os.path.isdir(drafts):
+            for fn in sorted(os.listdir(drafts)):
+                if fn.endswith(".md"):
+                    with open(os.path.join(drafts, fn), encoding="utf-8", errors="replace") as f:
+                        self.completed_sections.setdefault(fn[:-3], f.read())
 
     @property
     def decisions_path(self) -> str:

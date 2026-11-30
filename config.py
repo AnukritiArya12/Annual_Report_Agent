@@ -70,6 +70,10 @@ class Settings:
     COMPANIES_HOUSE_API_KEY: str = os.getenv("COMPANIES_HOUSE_API_KEY", "").strip()
     CHARTS_ENABLED: bool = _bool("CHARTS_ENABLED", True)
 
+    # --- Source authority and file safety (read directly by source_quality.py and agent.py) ----------------
+    TRUSTED_DOMAINS: str = os.getenv("TRUSTED_DOMAINS", "").strip()     # extra company-owned domains, comma separated
+    FS_VIRTUAL_MODE: bool = _bool("FS_VIRTUAL_MODE", False)             # confine agent file access to the run folder
+
 
 settings = Settings()
 

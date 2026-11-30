@@ -27,6 +27,7 @@ CORE_FILES = {
     "ledger.py": "class FactsLedger",
     "statements.py": "extract_structured_statements",
     "storage.py": "class DatabaseStorageEngine",
+    "source_quality.py": "def assess_source",
     "utils.py": "def sanitize_untrusted",
 }
 
@@ -51,6 +52,7 @@ SKILL_DIRS = [
     "financial-reporting",
     "validation-and-revision",
     "human-approval",
+    "visuals-and-figures",
 ]
 
 PACKAGES = [

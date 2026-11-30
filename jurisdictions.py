@@ -87,6 +87,8 @@ JURISDICTION_REGISTRY: Dict[str, JurisdictionConfig] = {
             MandatorySection("Standalone & Consolidated Financial Statements", "Balance Sheet, Statement of Profit and Loss, Cash Flow Statement", "financial_statement"),
             MandatorySection("Notes Forming Part of the Financial Statements", "Significant accounting policies, share capital notes, related party disclosures", "notes_to_accounts"),
             MandatorySection("Independent Auditor's Report", "Auditors opinion on true and fair view and internal financial controls", "statutory"),
+            MandatorySection("Business Responsibility and Sustainability Report (BRSR), where applicable", "ESG disclosures for listed entities above the SEBI thresholds; verify applicability", "statutory"),
+            MandatorySection("Corporate Social Responsibility Report, where applicable", "CSR policy, spend and projects under Section 135; verify applicability", "statutory"),
         ],
         first_year_rules=FirstYearRules(
             comparative_data_rule="Preceding comparative columns marked 'N/A (First Year of Operations)'.",
@@ -262,7 +264,7 @@ def get_jurisdiction(country: Optional[str] = None, profile: Optional[Any] = Non
         for code, j_cfg in JURISDICTION_REGISTRY.items():
             if code == "GENERIC":
                 continue
-            if any(k in cand for k in j_cfg.keywords):
+            if any(re.search(rf"\b{re.escape(k)}\b", cand) for k in j_cfg.keywords):
                 return j_cfg
             if any(t in j_cfg.keywords for t in toks):
                 return j_cfg
@@ -559,6 +561,17 @@ INDUSTRY_SECTOR_BENCHMARKS: Dict[str, IndustryBenchmark] = {
 }
 
 
+def _has(text: str, words) -> bool:
+    """True if any keyword starts a word in `text`. A keyword ending in '$' must be a whole word (optional plural)."""
+    for w in words:
+        if w.endswith("$"):
+            if re.search(rf"\b{re.escape(w[:-1])}s?\b", text):
+                return True
+        elif re.search(rf"\b{re.escape(w)}", text):
+            return True
+    return False
+
+
 def get_industry_benchmark(sector_or_industry: Optional[str] = None) -> IndustryBenchmark:
     """Resolve the industry reporting benchmark, typical peer chapters, and KPIs for any sector."""
     if not sector_or_industry:
@@ -568,39 +581,39 @@ def get_industry_benchmark(sector_or_industry: Optional[str] = None) -> Industry
     toks = sec_clean.split()
 
     # 1. Healthcare & Life Sciences (checked before Tech to capture Biotech correctly)
-    if any(k in sec_clean for k in ("pharma", "biotech", "health", "hospital", "drug", "clinical", "therapeutic", "medical", "medicine")):
+    if _has(sec_clean, ("pharma", "biotech", "health", "hospital$", "drug", "clinical", "therapeutic", "medical", "medicine")):
         return INDUSTRY_SECTOR_BENCHMARKS["healthcare"]
 
     # 2. Banking, Lending & Financial Services
-    if any(k in sec_clean for k in ("bank", "finance", "lending", "credit", "nbfc", "nbf", "loan", "fund", "wealth", "asset management", "insurance")):
+    if _has(sec_clean, ("bank", "finance", "lending", "credit", "nbfc", "nbf", "loan", "fund", "wealth", "asset management", "insurance")):
         return INDUSTRY_SECTOR_BENCHMARKS["banking"]
 
     # 3. Energy, Oil, Gas & Utilities
-    if any(k in sec_clean for k in ("energy", "oil", "gas", "power", "renewable", "solar", "wind", "utility", "utilities", "petroleum", "petro")):
+    if _has(sec_clean, ("energy", "oil", "gas", "power", "renewable", "solar", "wind", "utility", "utilities", "petroleum", "petro")):
         return INDUSTRY_SECTOR_BENCHMARKS["energy"]
 
     # 4. Infrastructure, Real Estate & Construction
-    if any(k in sec_clean for k in ("infra", "infrastructure", "construction", "real estate", "property", "reit", "building", "epc")):
+    if _has(sec_clean, ("infra", "infrastructure", "construction", "real estate", "property", "reit", "building", "epc")):
         return INDUSTRY_SECTOR_BENCHMARKS["infrastructure"]
 
     # 5. Telecommunications & Connectivity
-    if any(k in sec_clean for k in ("telecom", "telecommunication", "broadband", "cellular", "wireless", "spectrum", "5g", "network")):
+    if _has(sec_clean, ("telecom", "telecommunication", "broadband", "cellular", "wireless", "spectrum", "5g", "network")):
         return INDUSTRY_SECTOR_BENCHMARKS["telecom"]
 
     # 6. Logistics, Freight & Transportation
-    if any(k in sec_clean for k in ("logistic", "logistics", "transport", "freight", "shipping", "cargo", "courier", "aviation", "airline", "fleet")):
+    if _has(sec_clean, ("logistic", "logistics", "transport", "freight", "shipping", "cargo", "courier", "aviation", "airline", "fleet")):
         return INDUSTRY_SECTOR_BENCHMARKS["logistics"]
 
     # 7. Retail, Consumer Goods & E-Commerce
-    if any(k in sec_clean for k in ("retail", "consumer", "commerce", "store", "fmcg", "apparel", "food", "fashion")):
+    if _has(sec_clean, ("retail", "consumer", "commerce", "store", "fmcg", "apparel", "food", "fashion")):
         return INDUSTRY_SECTOR_BENCHMARKS["retail"]
 
     # 8. Technology, Software, SaaS & IT Services
-    if any(k in sec_clean for k in ("tech", "software", "saas", "it services", "cloud", "digital", "data", "robotics", "ai", "hardware", "cyber")):
+    if _has(sec_clean, ("tech", "software", "saas", "it services", "cloud", "digital", "data", "robotics", "ai$", "hardware", "cyber")):
         return INDUSTRY_SECTOR_BENCHMARKS["technology"]
 
     # 9. Manufacturing & Automotive
-    if any(k in sec_clean for k in ("manufactur", "auto", "automotive", "industrial", "steel", "engineering", "cement", "chemical", "factory")):
+    if _has(sec_clean, ("manufactur", "auto", "automotive", "industrial", "steel", "engineering", "cement", "chemical", "factory")):
         return INDUSTRY_SECTOR_BENCHMARKS["manufacturing"]
 
     return INDUSTRY_SECTOR_BENCHMARKS["generic"]

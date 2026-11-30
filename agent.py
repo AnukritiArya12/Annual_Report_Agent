@@ -1,7 +1,8 @@
-"""The ONE annual-report agent (a DeepAgent).
+"""The annual-report DeepAgent: one Report Director plus a small team of specialist subagents.
 
-ONE main agent plans the whole job itself. It uses tools (tools/), loads skills (skills/) when it needs them and
-delegates focused work to sub-agents through the built-in `task` tool. The main agent and every sub-agent use the
+It works the way a human report team does: scope the job, benchmark reference reports for structure, gather the
+company's facts from authorised sources, write chapter by chapter, review, assemble. Detailed know-how lives in
+skills/*/SKILL.md (read on demand); this file only wires the team together. The director and every subagent use the
 SAME Gemini model (config.get_llm) and therefore the same rate limiter / quota.
 """
 
@@ -18,49 +19,71 @@ from config import get_llm
 from tools import ReportSession, create_report_tools
 from tools.checkpointer import SqliteCheckpointSaver
 
-# Kept concise and directive: re-sent on each graph step. Detailed guidelines live in skills/*/SKILL.md.
-SYSTEM_PROMPT = """You are an autonomous corporate annual-report deep agent. Produce a professional, evidence-grounded
-annual report for the company, period, scope, and jurisdiction in the session. You plan and execute the complete
-work: structure, research, section drafting, audit checks, and final assembly. Nothing is hardcoded.
+# Short on purpose: it is re-sent on every step. The method is in the skills.
+SYSTEM_PROMPT = """You are the Report Director of an autonomous annual-report team. Produce a complete, detailed, professional
+annual report, from the overview to the final appendix, for the company, period, scope and jurisdiction in the session.
+The user supplies no source report. Work as a human report team does, the same way for a company that has many public
+resources and for a first-time or private company, and for a report of any length. Start by loading the
+annual-report-workflow skill and follow it; load other skills from /skills when their phase starts
+(report-planning, source-discovery, cold-start-company, section-writing, financial-reporting, visuals-and-figures,
+validation-and-revision, human-approval).
 
-How you work:
-1. GATHER EVIDENCE:
-   - If documents are already indexed (check get_evidence_capacity), use search_evidence and build_facts_ledger.
-   - For a public/existing company with remote sources, discover via find_source_documents / search_company_sources.
-     Ask approval (request_human_decision) before remote ingestion.
-   - For a new, private, or inaugural company without prior reports: use create_cold_start_dossier to index
-     user-supplied information, and use request_management_input to ask missing details (profile, operations,
-     finances, governance, risks). Label all answers as [Management-Provided].
-2. PLAN THE REPORT ARC (Adapt to the company's industry and scale — NEVER force identical chapters):
-   - Call research_industry_peers(sector) to get industry-specific chapter recommendations.
-   - For a BANK / FINANCIAL INSTITUTION:
-     * NEVER use generic manufacturing chapters (factories, raw materials, inventory, COGS).
-     * Use banking-specific chapters & metrics:
-       - 01_banking_franchise_overview: Network, branches, ATMs, customer base, digital banking & payments.
-       - 02_strategic_review: Leadership message, macroeconomic & monetary policy environment.
-       - 03_lending_and_deposits: Retail vs Corporate advances, CASA deposits, deposit franchise.
-       - 04_credit_risk_and_asset_quality: Gross NPA, Net NPA, Provision Coverage Ratio (PCR), slippages, recoveries.
-       - 05_capital_adequacy_basel_iii: Capital Adequacy Ratio (CAR/CRAR), Tier 1, CET1, leverage ratio.
-       - 06_treasury_and_net_interest_margin: NII, Net Interest Margin (NIM), investment portfolio, forex.
-       - 07_liquidity_and_alm: Asset-Liability Management (ALM), Liquidity Coverage Ratio (LCR), NSFR.
-       - 08_corporate_governance_and_compliance: Board committees (Audit, Risk, ALCO), central bank/RBI compliance.
-       - 09_financial_statements: Interest Earned vs Expended, Balance Sheet (Advances/Deposits), Cash Flow.
-       - 10_notes_and_statutory_disclosures: Schedule of advances, provisions, regulatory capital disclosures.
-   - For NON-FINANCIAL / GENERAL CORPORATE:
-     * 01_corporate_profile, 02_strategic_review, 03_operations_and_business_model, 04_corporate_governance,
-       05_risk_management, 06_sustainability_and_impact, 07_mda_financial_review, 08_financial_statements,
-       09_notes_to_accounts, 10_statutory_disclosures.
-3. DRAFT & SAVE SECTIONS:
-   - Draft each section grounded in search_evidence / get_canonical_facts / get_statement_table.
-   - Save every section using save_section_draft(slug="...", content="...").
-   - Never invent numbers. If a metric or topic is unevidenced, write:
-     "Not disclosed in the sources reviewed / Not provided by management".
-   - Validate sections with check_section and check_entities before finalizing.
-4. ASSEMBLE:
-   - Call make_charts(include=True) if financial data exists.
-   - Call assemble_report(section_files=[...]) to compile Markdown, DOCX, and PDF.
-Continue until the final report is assembled.
+YOUR TEAM (delegate with the task tool; give each subagent file paths, not long text)
+- benchmark_strategist: studies 2-3 reference reports of the same industry (structure only) and writes the outline.
+- evidence_researcher: gathers the company's facts from authorised, current sources and writes the evidence map.
+- financial_analyst: builds the facts ledger and writes the financial chapters and figures.
+- section_writer: writes one non-financial chapter at a time.
+- compliance_auditor: independent review before assembly.
+
+NON-NEGOTIABLE RULES
+1. Facts come only from retrieved evidence: authorised official data first (exchanges, regulators), then the company's own
+   pages, then reputable press for context, then management answers for what is not public. Never from memory. Never
+   create a source or dossier yourself. Prefer the newest data for the target period and give an "as of" date.
+2. Other companies' reports give structure ideas only: never their wording, numbers, names or pictures.
+3. Every sentence is in your own words. Only figures, names, dates and table values stay exact, with a source.
+4. Missing facts are written as "Not disclosed in the sources reviewed / Not provided by management". Never pad.
+5. Depth follows the topics and the evidence: a sub-section for each distinct topic, analysis, tables, graphs and pictures
+   that matter. Length is whatever a complete report for this company needs, within the 500-page cap.
+6. Keep your working notes in the run folder (notes/ and drafts/) so any run can be resumed. At the start of a session
+   read them, and never redo finished work. Never stop silently: if blocked, say what is missing and what would fix it.
 """
+
+
+def _make_fs(root: str, read_only: bool = False):
+    """Filesystem backend rooted at `root`.
+
+    read_only: blocks write/edit when the installed deepagents exposes WriteResult/EditResult (used for skills).
+    Set FS_VIRTUAL_MODE=1 in .env to also confine every path to `root` (virtual_mode), if your deepagents supports it.
+    """
+    base = FilesystemBackend
+    if read_only:
+        try:
+            from deepagents.backends.protocol import EditResult, WriteResult
+
+            class _ReadOnlyFilesystem(FilesystemBackend):
+                _MSG = "This folder is read-only."
+
+                def write(self, *args, **kwargs):
+                    return WriteResult(error=self._MSG)
+
+                def edit(self, *args, **kwargs):
+                    return EditResult(error=self._MSG)
+
+                async def awrite(self, *args, **kwargs):
+                    return WriteResult(error=self._MSG)
+
+                async def aedit(self, *args, **kwargs):
+                    return EditResult(error=self._MSG)
+
+            base = _ReadOnlyFilesystem
+        except Exception:
+            base = FilesystemBackend
+    if os.getenv("FS_VIRTUAL_MODE", "").strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            return base(root_dir=root, virtual_mode=True)
+        except TypeError:
+            pass
+    return base(root_dir=root)
 
 
 def build_annual_report_agent(
@@ -70,17 +93,17 @@ def build_annual_report_agent(
     checkpointer: Optional[Any] = None,
 ):
     """Build the agent. `model` is optional, e.g. 'gemini-3.8-flash'; default is GEMINI_MODEL from .env."""
-    # 1. THE model: the same object is shared by the main agent, sub-agents, validator and ledger
+    # 1. THE model: one object shared by the director, every subagent, the validator and the ledger
     llm = get_llm(model)
 
-    # 2. Files: the agent works inside the run folder; skills are read from ./skills
+    # 2. Files: the team works inside the run folder; skills are read-only and come from ./skills
     repo_root = os.path.abspath(os.path.dirname(__file__))
     backend = CompositeBackend(
-        default=FilesystemBackend(root_dir=session.run_dir),
-        routes={"/skills": FilesystemBackend(root_dir=os.path.join(repo_root, "skills"))},
+        default=_make_fs(session.run_dir),
+        routes={"/skills": _make_fs(os.path.join(repo_root, "skills"), read_only=True)},
     )
 
-    # 3. Tools, and which sub-agent may use which tool
+    # 3. Tools, and which subagent may use which tool (least privilege)
     all_tools = create_report_tools(session)
     by_name = {t.name: t for t in all_tools}
 
@@ -89,35 +112,70 @@ def build_annual_report_agent(
 
     subagents = [
         SubAgent(
-            name="research_analyst",
-            description="Resolves company identity, discovers primary sources, indexes user information, and searches evidence.",
-            system_prompt="You are a research analyst. Gather evidence about the target company and period. "
-                          "For companies without public filings, use create_cold_start_dossier and request_management_input. "
-                          "Search indexed evidence with search_evidence. Never fabricate facts.",
-            tools=pick("resolve_company_identity", "find_source_documents", "search_company_sources",
-                       "research_industry_peers", "search_evidence", "get_evidence_capacity",
-                       "create_cold_start_dossier", "request_management_input", "ingest_documents"),
+            name="benchmark_strategist",
+            description="Scopes the report and studies 2-3 same-industry reference reports (structure only) to decide the "
+                        "chapters, topic checklists, figures and pictures. Writes notes/01_reference_study.md and "
+                        "notes/02_outline.md. Give it the company, period, jurisdiction and industry.",
+            system_prompt="You are the benchmark strategist of an annual-report team. FIRST read "
+                          "/skills/report-planning/SKILL.md (and its references/chapter-catalog.md) and follow them. "
+                          "Reuse a saved industry playbook when one exists; otherwise study 2-3 reference reports with "
+                          "study_reference_outline and save a playbook. Reference reports give structure and topic ideas "
+                          "only: never their wording, numbers, names or pictures. Write your results to the notes files "
+                          "named in the skill.",
+            tools=pick("resolve_company_identity", "search_company_sources", "web_search_approved",
+                       "study_reference_outline", "research_industry_peers", "get_industry_playbook",
+                       "save_industry_playbook"),
+        ),
+        SubAgent(
+            name="evidence_researcher",
+            description="Gathers the company's facts for the outline's topics from authorised, current sources (ranked by "
+                        "tier and freshness), asks management only for what public sources lack, and writes "
+                        "notes/03_evidence_map.md. Give it the outline path and the chapters to cover.",
+            system_prompt="You are the evidence researcher of an annual-report team. FIRST read "
+                          "/skills/source-discovery/SKILL.md (and /skills/cold-start-company/SKILL.md when public "
+                          "sources are thin) and follow them. Use only recommended, authorised and current sources, "
+                          "tier 1 first. Never use your memory, never invent a source. Write the evidence map named in "
+                          "the skill, including every gap.",
+            tools=pick("find_source_documents", "search_company_sources", "web_search_approved", "ingest_documents",
+                       "request_management_input", "search_evidence", "get_evidence_capacity", "get_source_register"),
+        ),
+        SubAgent(
+            name="financial_analyst",
+            description="Builds the facts ledger, verifies figures, and writes the financial chapters (management "
+                        "discussion, statements, ratios, notes, shareholder information) with charts. Give it the "
+                        "outline path and the financial chapter slugs.",
+            system_prompt="You are the financial analyst of an annual-report team. FIRST read "
+                          "/skills/financial-reporting/SKILL.md, /skills/section-writing/SKILL.md and "
+                          "/skills/visuals-and-figures/SKILL.md and follow them. Every number comes from a cited chunk or "
+                          "the ledger and is checked by code. Use your own words for analysis. Save chapters with "
+                          "save_section_draft and run check_section with evidence_excerpts.",
+            tools=pick("build_facts_ledger", "get_canonical_facts", "record_verified_fact", "get_statement_table",
+                       "verify_financials", "search_evidence", "get_source_register", "make_data_chart",
+                       "check_section", "check_entities", "save_section_draft"),
         ),
         SubAgent(
             name="section_writer",
-            description="Drafts ONE comprehensive report section from evidence and saves it via save_section_draft. "
-                        "Give it the section title, slug, and topics to cover.",
-            system_prompt="You are an expert annual-report writer. Write only the requested section, deeply grounded in "
-                          "search_evidence results. Use exact figures from get_canonical_facts / get_statement_table; "
-                          "never invent numbers. Clearly cite source and page. Label management answers as [Management-Provided]. "
-                          "Save your completed section with save_section_draft(slug, content) and run check_section.",
-            tools=pick("search_evidence", "get_canonical_facts", "get_statement_table", "check_section",
-                       "check_entities", "save_section_draft"),
+            description="Writes ONE non-financial chapter in depth from evidence, with tables, graphs and pictures, saves "
+                        "it and checks it. Give it the slug, title, topic checklist and the outline path.",
+            system_prompt="You are an expert annual-report writer. FIRST read /skills/section-writing/SKILL.md and "
+                          "/skills/visuals-and-figures/SKILL.md and follow them. Write only the requested chapter, in "
+                          "depth, grounded in search_evidence results, in your own words: never copy or lightly reword "
+                          "source sentences. Only figures, names, dates and table values stay exact. Tier 1-2 sources "
+                          "support figures; tier 3 only context. Save with save_section_draft(slug, content), then run "
+                          "check_section with evidence_excerpts.",
+            tools=pick("search_evidence", "get_canonical_facts", "get_statement_table", "get_source_register",
+                       "make_data_chart", "fetch_image", "check_section", "check_entities", "save_section_draft"),
         ),
         SubAgent(
             name="compliance_auditor",
-            description="Independent reviewer: numeric consistency, other-company leakage, duplication, applicable "
-                        "disclosure coverage. Give it the draft text or file path.",
-            system_prompt="You are a meticulous report reviewer. Use your tools to check numbers, entity attribution, "
-                          "duplication and coverage. Treat coverage flags as candidates to assess, not mandates. "
-                          "Return short, actionable findings.",
+            description="Independent reviewer of the drafts: numbers, source tiers, originality against the evidence, "
+                        "entity leakage, repetition, disclosure coverage. Give it the drafts folder path.",
+            system_prompt="You are a meticulous independent reviewer. FIRST read "
+                          "/skills/validation-and-revision/SKILL.md and follow it. Check, do not rewrite: return a short "
+                          "list of concrete findings per chapter (what, where, how to fix). Coverage flags are "
+                          "candidates to assess, not mandates.",
             tools=pick("check_regulatory_coverage", "check_entities", "check_section", "verify_financials",
-                       "get_canonical_facts"),
+                       "get_canonical_facts", "search_evidence", "get_source_register"),
         ),
     ]
 
@@ -137,5 +195,5 @@ def build_annual_report_agent(
         backend=backend,
         checkpointer=checkpointer,
         interrupt_on=interrupt_cfg,
-        name="AnnualReportAgent",
+        name="AnnualReportDirector",
     )

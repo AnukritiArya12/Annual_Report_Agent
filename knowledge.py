@@ -149,5 +149,3 @@ def _html_to_pages(text: str, words_per_page: int = 500) -> List[Tuple[int, str]
     if cur:
         pages.append("\n\n".join(cur))
     return [(i + 1, p) for i, p in enumerate(pages)]
-
-

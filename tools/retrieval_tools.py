@@ -8,6 +8,7 @@ from typing import List
 from langchain_core.tools import BaseTool, tool
 
 from config import settings
+from source_quality import load_register
 from tools.session import ReportSession
 from utils import chunk_foreign_reason, sanitize_untrusted
 
@@ -24,6 +25,7 @@ def build_retrieval_tools(session: ReportSession) -> List[BaseTool]:
         """
         raw_hits = session.storage.search(query, k=max(1, k * 2))
         results = []
+        reg = load_register(session.run_dir)
         for chunk, score in raw_hits:
             # Guardrail: drop foreign / forbidden entity chunks
             reason = chunk_foreign_reason(
@@ -42,6 +44,8 @@ def build_retrieval_tools(session: ReportSession) -> List[BaseTool]:
                 "source_url": chunk.url,
                 "page": chunk.page,
                 "is_table": bool(chunk.is_table),
+                "source_tier": reg.get(chunk.doc_id, {}).get("tier"),
+                "source_use": reg.get(chunk.doc_id, {}).get("usable_for", ""),
                 "score": round(float(score), 4),
                 "text": sanitize_untrusted(chunk.text)[:1600],
             })
