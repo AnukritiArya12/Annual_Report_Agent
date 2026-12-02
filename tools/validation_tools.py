@@ -15,6 +15,68 @@ from tools.session import ReportSession
 from utils import foreign_entities, shingle_set, word_count
 
 
+def section_min_words(session: ReportSession, section_name: str) -> int:
+    """Minimum words for one chapter, scaled by how much evidence is indexed (shared with save_section_draft)."""
+    total_chunks = session.storage.total_chunks()
+    sec_low = (section_name or "").lower()
+    small = any(k in sec_low for k in ("front_matter", "00_", "glossary", "appendix"))
+    if total_chunks == 0:
+        return 30
+    if total_chunks < 150:
+        return 350 if small else 600
+    if total_chunks < 500:
+        return 600 if small else 1500
+    if total_chunks < 1500:
+        return 900 if small else 2500
+    return 1200 if small else 3500
+
+
+def outline_status(session: ReportSession) -> Dict[str, Any]:
+    """Compare notes/02_outline.md with drafts/: planned vs written chapters, short chapters, total words and pages."""
+    outline = os.path.join(session.run_dir, "notes", "02_outline.md")
+    planned: List[str] = []
+    if os.path.exists(outline):
+        with open(outline, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^##\s+(\d{1,3}_[A-Za-z0-9_\-]+)", line.strip())
+                if m:
+                    planned.append(m.group(1).lower().replace("-", "_"))
+    drafts_dir = os.path.join(session.run_dir, "drafts")
+    words_by: Dict[str, int] = {}
+    if os.path.isdir(drafts_dir):
+        for fn in sorted(os.listdir(drafts_dir)):
+            if fn.endswith(".md") and not fn.startswith("outline"):
+                with open(os.path.join(drafts_dir, fn), encoding="utf-8", errors="replace") as f:
+                    words_by[fn[:-3]] = word_count(f.read())
+
+    def draft_for(slug: str) -> Optional[str]:
+        if slug in words_by:
+            return slug
+        return next((d for d in words_by if d.startswith(slug) or slug.startswith(d)), None)
+
+    missing = [s for s in planned if draft_for(s) is None]
+    short = []
+    for d, w in words_by.items():
+        need = section_min_words(session, d)
+        if w < need:
+            short.append({"slug": d, "words": w, "minimum": need})
+    total_words = sum(words_by.values())
+    chunks = session.storage.total_chunks()
+    wpp = max(1, int(getattr(settings, "WORDS_PER_PAGE", 500)))
+    return {
+        "outline_found": bool(planned),
+        "planned_count": len(planned),
+        "drafted_count": len(words_by),
+        "missing": missing,
+        "short": short,
+        "total_words": total_words,
+        "est_pages": round(total_words / wpp),
+        "target_pages": int(getattr(settings, "MIN_REPORT_PAGES", 100)),
+        "total_chunks": chunks,
+        "outline_too_small": bool(planned) and chunks >= 250 and len(planned) < 22,
+    }
+
+
 def build_validation_tools(session: ReportSession) -> List[BaseTool]:
     """Create entity guard and section quality validation tools bound to `session`."""
 
@@ -49,12 +111,33 @@ def build_validation_tools(session: ReportSession) -> List[BaseTool]:
         """Validate a drafted section for ungrounded numbers, duplication across sections, blank cells, and ledger mismatches.
 
         If validation passes, registers this section's text so future sections are checked for repetition against it.
+        Pass markdown="" to check the chapter already saved in drafts/<section_name>.md (no need to resend the whole text).
         """
         issues: List[str] = []
         body = (markdown or "").strip()
+        if not body:   # empty markdown: check the chapter already saved in drafts/<section_name>.md
+            _p = os.path.join(session.run_dir, "drafts", re.sub(r"[^a-z0-9_]+", "_", (section_name or "").lower()).strip("_") + ".md")
+            if os.path.exists(_p):
+                with open(_p, encoding="utf-8", errors="replace") as _f:
+                    body = _f.read().strip()
         words = word_count(body)
-        if words < 30:
-            issues.append(f"Section '{section_name}' is very short ({words} words).")
+        total_chunks = session.storage.total_chunks()
+        sec_low = (section_name or "").lower()
+        min_words = section_min_words(session, section_name)
+        if total_chunks == 0:
+            if not session.is_first_year:
+                issues.append(
+                    "Zero evidence chunks are indexed in evidence.db (total_chunks = 0). "
+                    "Do not draft from memory: return to Phase 2, search using the company's full legal name, "
+                    "and run ingest_documents on Tier 1-2 sources (or request_management_input) first."
+                )
+
+        if words < min_words:
+            issues.append(
+                f"Section '{section_name}' is too brief ({words} words vs minimum {min_words} words for "
+                f"{total_chunks} indexed evidence chunks). Expand every sub-topic with additional search_evidence "
+                "queries (k=12), detailed analytical prose, complete multi-year/segment Markdown tables, and granular disclosures."
+            )
 
         # 1. Blank table cells
         for line in body.splitlines():
@@ -128,6 +211,13 @@ def build_validation_tools(session: ReportSession) -> List[BaseTool]:
         for disp, _, reason in flagged:
             issues.append(f"Entity guard flagged '{disp}': {reason}")
 
+        warnings = list(fin_res.warnings)
+        if total_chunks >= 200 and "|" in body and "![" not in body:
+            warnings.append(
+                f"Section '{section_name}' has data tables but no embedded chart. If 2+ comparable figures exist "
+                "in cited chunks, call make_data_chart and embed the returned ![...](fig_...) line in this chapter."
+            )
+
         passed = len(issues) == 0
         if passed:
             session.completed_sections[section_name] = body
@@ -137,7 +227,7 @@ def build_validation_tools(session: ReportSession) -> List[BaseTool]:
             "status": "PASS" if passed else "FAIL",
             "word_count": words,
             "issues": issues,
-            "warnings": fin_res.warnings,
+            "warnings": warnings,
             "reconciled_items": fin_res.reconciled_items,
         }, indent=2)
 

@@ -42,9 +42,19 @@ NON-NEGOTIABLE RULES
 2. Other companies' reports give structure ideas only: never their wording, numbers, names or pictures.
 3. Every sentence is in your own words. Only figures, names, dates and table values stay exact, with a source.
 4. Missing facts are written as "Not disclosed in the sources reviewed / Not provided by management". Never pad.
-5. Depth follows the topics and the evidence: a sub-section for each distinct topic, analysis, tables, graphs and pictures
-   that matter. Length is whatever a complete report for this company needs, within the 500-page cap.
-6. Keep your working notes in the run folder (notes/ and drafts/) so any run can be resumed. At the start of a session
+5. LENGTH AND DEPTH. A real annual report is long: 100-200+ pages for a listed company, up to the 500-page cap.
+   Before outlining, call get_evidence_capacity. If supported_pages_estimate is below 100 for a listed or large company,
+   evidence is too thin: have evidence_researcher ingest the company's full annual report / filing PDFs and more official
+   pages FIRST, then re-check. Size the outline so that total words = target pages x 500 (the rendered PDF holds about 500 words per page; never under ~50,000 words for a
+   company with filings): at least 30 chapters, and each chapter has a sub-section for every distinct topic. Typical chapter
+   = 2,500-3,500 words (check_section sets the minimum), multi-year tables, analysis of drivers/risks/outlook, and embedded
+   data graphs (`make_data_chart`). Depth comes from more topics, tables and analysis of real evidence, never from padding or
+   repetition. Call check_outline_progress right after writing the outline (if outline_too_small, send it back to the strategist), after every few chapters, and before assembling; do not assemble while it lists missing or short chapters. If save_section_draft returns SAVED_TOO_SHORT or assemble_report returns BELOW_TARGET, expand and retry.
+   Every chart must be embedded in the report; do not download external photos.
+6. Respect reporting scope (`consolidated` vs `standalone`): when `standalone`, keep all figures strictly standalone;
+   when `consolidated`, include a dedicated Standalone Financial Statements / Summary section whenever standalone
+   evidence exists.
+7. Keep your working notes in the run folder (notes/ and drafts/) so any run can be resumed. At the start of a session
    read them, and never redo finished work. Never stop silently: if blocked, say what is missing and what would fix it.
 """
 
@@ -147,24 +157,25 @@ def build_annual_report_agent(
             system_prompt="You are the financial analyst of an annual-report team. FIRST read "
                           "/skills/financial-reporting/SKILL.md, /skills/section-writing/SKILL.md and "
                           "/skills/visuals-and-figures/SKILL.md and follow them. Every number comes from a cited chunk or "
-                          "the ledger and is checked by code. Use your own words for analysis. Save chapters with "
-                          "save_section_draft and run check_section with evidence_excerpts.",
+                          "the ledger and is checked by code. Use your own words for analysis. Save chapters in passes (save_section_draft, then append=True for further passes; check_section with markdown=\"\" checks the saved file) "
+                          "with evidence_excerpts.",
             tools=pick("build_facts_ledger", "get_canonical_facts", "record_verified_fact", "get_statement_table",
                        "verify_financials", "search_evidence", "get_source_register", "make_data_chart",
                        "check_section", "check_entities", "save_section_draft"),
         ),
         SubAgent(
             name="section_writer",
-            description="Writes ONE non-financial chapter in depth from evidence, with tables, graphs and pictures, saves "
-                        "it and checks it. Give it the slug, title, topic checklist and the outline path.",
+            description="Writes ONE non-financial chapter in full depth from evidence, with tables and embedded data graphs, "
+                        "saves it and checks it. Give it the slug, title, scope, topic checklist and the outline path.",
             system_prompt="You are an expert annual-report writer. FIRST read /skills/section-writing/SKILL.md and "
-                          "/skills/visuals-and-figures/SKILL.md and follow them. Write only the requested chapter, in "
-                          "depth, grounded in search_evidence results, in your own words: never copy or lightly reword "
-                          "source sentences. Only figures, names, dates and table values stay exact. Tier 1-2 sources "
-                          "support figures; tier 3 only context. Save with save_section_draft(slug, content), then run "
-                          "check_section with evidence_excerpts.",
+                          "/skills/visuals-and-figures/SKILL.md and follow them. Write only the requested chapter, in full "
+                          "depth, grounded in multiple search_evidence queries (k=10-15), in your own words: never copy or "
+                          "lightly reword source sentences. Only figures, names, dates and table values stay exact. Tier 1-2 "
+                          "sources support figures; tier 3 only context. Embed any make_data_chart output directly in the "
+                          "chapter Markdown. Write the chapter in passes: save_section_draft(slug, content) for the first sub-sections, then save_section_draft(slug, content, append=True) for each further pass after fresh search_evidence queries. Then run check_section (markdown=\"\" checks the saved file) with "
+                          "evidence_excerpts.",
             tools=pick("search_evidence", "get_canonical_facts", "get_statement_table", "get_source_register",
-                       "make_data_chart", "fetch_image", "check_section", "check_entities", "save_section_draft"),
+                       "make_data_chart", "check_section", "check_entities", "save_section_draft"),
         ),
         SubAgent(
             name="compliance_auditor",

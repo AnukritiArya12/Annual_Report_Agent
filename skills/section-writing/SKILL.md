@@ -8,14 +8,14 @@ description: How to write one chapter in depth from evidence, in original wordin
 You write ONE chapter. The outline gives its slug, title, topic checklist, data needs and planned figures.
 
 ## Process
-1. **Read** the chapter's entry in `notes/02_outline.md` and its topics in `notes/03_evidence_map.md`.
-2. **Evidence.** Run at least 4 `search_evidence` queries from different angles. Note each result's `doc_id`, `chunk_id`, page and `source_tier`. If a checklist topic has no evidence, do not guess: write its gap line.
-3. **Figures.** Use `get_canonical_facts`, `get_statement_table` and the chunks. Follow `financial-reporting`.
-4. **Write** following the anatomy and rules below.
-5. **Visuals.** Add the planned graphs and pictures (`visuals-and-figures`).
-6. **Save** with `save_section_draft(slug, content)`.
-7. **Check** with `check_section(markdown, section_name=slug, evidence_excerpts=[2-3 short excerpts you used])` and `check_entities(markdown)`. Always pass `evidence_excerpts`. Fix issues, re-save, re-check. After two failed rounds keep the best version and report the remaining issue.
-8. **Return** at most 100 words: slug, word count, check result, open gaps.
+1. **Read** the chapter's entry in `notes/02_outline.md` and its topics in `notes/03_evidence_map.md`. Check the required reporting scope (`consolidated` or `standalone`).
+2. **Evidence.** Run **6-10+ `search_evidence` queries** with `k=10` to `k=15` from different angles (narrative, multi-year tables, KPIs, segment metrics, risks, governance, standalone/consolidated figures). Note each result's `doc_id`, `chunk_id`, page and `source_tier`. If a checklist topic has no evidence, do not guess: write its gap line.
+3. **Figures.** Use `get_canonical_facts`, `get_statement_table` and the retrieved chunks. Follow `financial-reporting`. Never mix standalone and consolidated numbers silently.
+4. **Write** in full depth following the anatomy and rules below.
+5. **Visuals.** Generate planned data graphs with `make_data_chart` (`visuals-and-figures`) and **embed the returned `![...](fig_xxx.png)` Markdown line directly inside the chapter** right after the paragraph it supports. Do not use `fetch_image` for external photos.
+6. **Save in passes.** One giant save comes out short. Write 2-3 sub-sections at a time: first `save_section_draft(slug, content)` (opening + first sub-sections), then fresh `search_evidence` queries for the next topics and `save_section_draft(slug, content, append=True)` for each further pass, until every checklist topic is covered and the chapter reaches its depth target. Put the `*Sources:` line only at the end of the last pass.
+7. **Check** with `check_section(markdown="", section_name=slug, evidence_excerpts=[2-3 short excerpts you used])` (empty markdown checks the saved file, no need to resend the chapter). Always pass `evidence_excerpts`. Fix issues, re-save, re-check. After two failed rounds keep the best version and report the remaining issue.
+8. **Return** at most 100 words: slug, word count, charts embedded, check result, open gaps.
 
 ## Chapter anatomy
 ```
@@ -28,10 +28,10 @@ Opening: 2-4 sentences on what the chapter covers and the main takeaway.
 ```
 
 ## Depth
-- One sub-section per distinct topic. Do not compress several topics into one paragraph.
-- Follow the outline's depth target. A large company's chapter is usually 800-2,000 words, a small company's 300-800. Far below the target usually means thin research: search more first.
-- Analyse, do not list: what changed, why, how parts compare, what it means. Use only what the evidence supports.
-- Never write that tables or details are "below" unless they are in the text. Never pad.
+- One sub-section (`###`) per distinct topic. Do not compress several topics into one paragraph. Each sub-section should provide thorough analytical prose (what changed, why, how segments/periods compare, strategic implications) plus comparative Markdown tables and embedded charts where figures exist.
+- Follow the outline's depth target: for a large/listed company with rich filings, major chapters must be **1,500-4,000+ words** (medium chapters 1,000-2,000 words; small/private companies 400-1,200 words). `check_section` **automatically fails** drafts that are too brief relative to the indexed evidence—never write a 300-600 word summary when rich evidence exists. Run 8-12 `search_evidence` queries (`k=12`) to extract all granular facts, operational KPIs, multi-year tables, line-item schedules, and disclosures.
+- Analyse, do not just list: what changed, why, how parts compare, what it means. Use only what the evidence supports.
+- Never write that tables or details are "below" unless they are in the text. Never pad with generic filler; achieve length through granular, evidence-backed detail, tables, and structured breakdowns.
 
 ## Own words, not copying
 - Only figures, names, dates, defined terms and table values stay exact. A direct quote is under about 15 words, in quotation marks, and rare.

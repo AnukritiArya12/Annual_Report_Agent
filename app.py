@@ -2,6 +2,27 @@
 
 from __future__ import annotations
 
+# --- Windows Application Control workaround -----------------------------------------------------------------
+# On this machine the Rust DLL of `uuid_utils` (needed by langchain_core) is blocked by policy. If it cannot be
+# imported, use this small pure-Python replacement. It must run before any langchain import.
+try:
+    import uuid_utils  # noqa: F401
+except ImportError:
+    import os as _os, sys as _sys, time as _time, types as _types, uuid as _uuid
+
+    def _uuid7(*_args, **_kwargs):
+        b = bytearray(int(_time.time() * 1000).to_bytes(6, "big") + _os.urandom(10))
+        b[6] = (b[6] & 0x0F) | 0x70      # version 7
+        b[8] = (b[8] & 0x3F) | 0x80      # RFC 4122 variant
+        return _uuid.UUID(bytes=bytes(b))
+
+    _m, _c = _types.ModuleType("uuid_utils"), _types.ModuleType("uuid_utils.compat")
+    for _mod in (_m, _c):
+        _mod.uuid7, _mod.uuid4, _mod.UUID = _uuid7, _uuid.uuid4, _uuid.UUID
+    _m.compat = _c
+    _sys.modules["uuid_utils"], _sys.modules["uuid_utils.compat"] = _m, _c
+# ------------------------------------------------------------------------------------------------------------
+
 import argparse
 import os
 import sys
@@ -166,6 +187,8 @@ def run_agent_cli(
     # 4. Stream graph events and handle human-in-the-loop interrupts
     print("[*] Starting DeepAgent execution loop...")
     nudges = 0
+    rate_waits = 0          # automatic waits after per-minute rate-limit (429) errors
+    expand_nudges = 0       # extra reminders when the finished report is far shorter than MIN_REPORT_PAGES
     MAX_NUDGES = 3          # how many times we may say "continue" before stopping (each nudge costs LLM quota)
     while True:
         try:
@@ -334,6 +357,26 @@ def run_agent_cli(
                     }
                     continue
 
+                # Length gate: a real annual report is long. Do not accept a report far below the target.
+                try:
+                    from tools.validation_tools import outline_status
+                    st = outline_status(session)
+                except Exception:
+                    st = None
+                min_pages = int(getattr(settings, "MIN_REPORT_PAGES", 0) or 0)
+                if st and min_pages and st["est_pages"] < min_pages and expand_nudges < 2:
+                    expand_nudges += 1
+                    print(f"\n[*] [Length gate] Report is about {st['est_pages']} pages, target {min_pages}. Asking the agent to expand...", flush=True)
+                    inputs = {"messages": [{"role": "user", "content": (
+                        f"The report for {company}, {fy} is only about {st['est_pages']} pages ({st['total_words']:,} words); the target is "
+                        f"at least {min_pages}. Call check_outline_progress. Missing chapters: {st['missing'][:15]}. Short chapters: "
+                        f"{[x['slug'] for x in st['short'][:15]]}. If the outline has fewer than 22 chapters, add chapters "
+                        "(segments, governance, risk, ESG, MD&A, statements, notes, auditor report, shareholder information). If evidence is "
+                        "thin, first ingest the company's full annual report/filings (tier 1-2). Expand using fresh search_evidence queries "
+                        "and save_section_draft(..., append=True), then run assemble_report again. Never pad: where evidence is missing, "
+                        "state the gap.")}]}
+                    continue
+
                 # Graph reached end and report is assembled
                 print("\n[✓] DeepAgent execution completed successfully.")
                 print(f"[*] Final report generated in: {active_run_dir}")
@@ -343,8 +386,21 @@ def run_agent_cli(
         except Exception as e:
             print(f"\n[!] DeepAgent execution error: {e}")
             if any(k in str(e) for k in ("429", "RESOURCE_EXHAUSTED", "quota", "Quota")):
-                print("[!] Looks like a quota / rate-limit problem. Wait (daily quota resets at midnight Pacific), "
-                      "lower LLM_RPM in .env, then continue with --resume.")
+                import re as _re
+                import time as _time
+                msg = str(e)
+                daily = bool(_re.search(r"PerDay|per day|daily", msg, _re.I))
+                if not daily and rate_waits < 30:
+                    m = _re.search(r"retry in ([\d.]+)s", msg, _re.I)
+                    wait = max(65, int(float(m.group(1))) + 30) if m else 65
+                    rate_waits += 1
+                    print(f"[*] Per-minute rate limit. Waiting {wait}s, then resuming from the checkpoint "
+                          f"({rate_waits}/30). Lower TOKENS_PER_MIN in .env if this repeats.", flush=True)
+                    _time.sleep(wait)
+                    inputs = None
+                    continue
+                print("[!] Daily quota reached (or too many rate-limit waits). Run the same command with --resume "
+                      "after the quota resets (midnight Pacific time), or enable billing for this API key.")
             import traceback
             traceback.print_exc()
             return 1

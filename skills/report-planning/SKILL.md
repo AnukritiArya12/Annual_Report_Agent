@@ -21,18 +21,25 @@ Read `references/chapter-catalog.md` first. It lists the standard chapters of an
 5. **Requirements.** Call `resolve_company_identity` for the governing framework. List the disclosures that framework and the listing rules require (the built-in registry is a screening aid). Mark each "verify from the authoritative source". Never claim compliance.
 6. **Write the outline** to `notes/02_outline.md`:
    ```
-   # Outline: <Company> <FY>   (industry | scale | framework | first-year?)
+   # Outline: <Company> <FY>   (industry | scale | scope | framework | first-year?)
    ## 01_company_profile - Company profile and history
    Purpose: ...
+   Scope: consolidated | standalone | both
    Topics: - ... - ...
    Data needed: ...
-   Figures / graphs: ...       Pictures: ...
-   Writer: section_writer | financial_analyst      Depth: small / medium / large
+   Figures / graphs: ...
+   Writer: section_writer | financial_analyst      Depth: small / medium / large (target words)
    ```
-   Size by scale (starting points): small or private, 6-10 chapters of 300-800 words; mid-size, 10-14 chapters of 600-1,200 words; large or listed, 14-20 chapters of 800-2,000 words. Split big themes (each business segment gets its own chapter or sub-section). Order: overview, strategy and market, business review, people and society, governance and risk, financial, statutory, appendices.
-7. **Plan visuals** per chapter: candidate graphs (segment mix, multi-year trend, regional split, workforce, emissions) and pictures (logo, headquarters, leadership, flagship products, facilities). They are created later only when verified evidence or a permitted source exists.
+   Size by scale (starting points — real annual reports are comprehensive):
+   - **Large (any listed company, any company with a published annual report or filing, any conglomerate):** **26-40 chapters of 2,000-4,000 words each (about 100-250 pages at ~500 words per rendered page).**
+   - **Mid-size unlisted with some public detail:** 16-24 chapters of 1,500-3,000 words (about 50-120 pages).
+   - **Small or private / first-year, with no public filings and evidence only from management:** 8-14 chapters of 800-1,500 words (about 15-40 pages). Never choose this class just because evidence is thin so far: first ingest the full filings.
+   Split large themes into granular, dedicated chapters—never cram multiple business segments into one chapter or all accounting notes into one short chapter: give each major business segment its own chapter, separate Board's Report, Corporate Governance, Risk Management, Sustainability/ESG/BRSR, MD&A, Consolidated Financial Statements, Standalone Financial Statements (when scope is standalone, make the whole report standalone; when consolidated and parent-entity data exists, include a dedicated Standalone Financial Statements chapter), Significant Accounting Policies & Balance Sheet Notes, P&L / Segment / Related-Party & Contingent Notes, Independent Auditor's Report, Multi-Year Financial Summary, Shareholder Information, and Appendices.
+   Order: front matter & overview, leadership & strategy, macro & operating environment, business segment reviews, technology/operations, people & ESG/sustainability, governance & risk, statutory disclosures & MD&A, financial statements (consolidated and/or standalone), notes to accounts, auditor's report, multi-year summary & shareholder info, appendices.
+7. **Plan visuals** per chapter: candidate data graphs (KPI overview, multi-year revenue/profit trend, segment revenue & EBITDA mix, margin/return trends, regional split, capex/debt, workforce, emissions). Do NOT plan external photo/picture downloads (`fetch_image`); all visuals must be data-driven graphs generated and embedded directly inside the report, plus structured Markdown tables.
 8. **Save memory.** Call `save_industry_playbook(sector, markdown)` with the structure you settled on: chapters, topics, typical figures and graphs, jurisdiction notes. Structure only. No company facts or numbers.
-9. **Return** at most 150 words: chapters count, key decisions, file paths.
+9. **Check size.** Call `check_outline_progress()`. If `outline_too_small` is true, split chapters further and save the outline again.
+10. **Return** at most 150 words: chapters count, estimated total page range, key decisions, file paths.
 
 ## Rules
 - References give structure and topic ideas only: never their wording, numbers, company names or pictures.

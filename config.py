@@ -38,10 +38,15 @@ class Settings:
     LLM_RETRIES: int = _int("LLM_RETRIES", 6)
     # Max requests per MINUTE sent to Gemini. Default 30.
     LLM_RPM: int = _int("LLM_RPM", 30)
+    # Max INPUT tokens per minute sent to Gemini (free tier: 250,000 per minute per model). 0 = no limit.
+    # Every agent step re-sends the whole context, so requests/min alone is not enough. Lower it if you still see 429.
+    TOKENS_PER_MIN: int = _int("TOKENS_PER_MIN", 200000)
+    SEARCH_CHUNK_CHARS: int = _int("SEARCH_CHUNK_CHARS", 1600)    # max characters of each chunk returned by search_evidence
 
     # --- Report size (everything is derived from these, nothing is fixed) ----
-    WORDS_PER_PAGE: int = _int("WORDS_PER_PAGE", 350)
+    WORDS_PER_PAGE: int = _int("WORDS_PER_PAGE", 500)
     MAX_PAGES: int = _int("MAX_PAGES", 500)
+    MIN_REPORT_PAGES: int = _int("MIN_REPORT_PAGES", 100)              # target floor; assemble_report asks for expansion below this
 
     # --- Knowledge base / research ------------------------------------------
     SEC_USER_AGENT: str = os.getenv("SEC_USER_AGENT", "AnnualReportAgent/1.0 research-use contact@example.com").strip()
@@ -65,7 +70,7 @@ class Settings:
     PROMPT_INJECTION_DEFENCE: bool = _bool("PROMPT_INJECTION_DEFENCE", True)
 
     # --- Phase 3 Coverage, Charts & Evidence Budgeting Settings --------------
-    EVIDENCE_WORDS_RATIO: float = _float("EVIDENCE_WORDS_RATIO", 2.5)
+    EVIDENCE_WORDS_RATIO: float = _float("EVIDENCE_WORDS_RATIO", 1.0)   # was 2.5: evidence words needed per 1 page = ratio * MIN_EVIDENCE_WORDS_PER_PAGE
     MIN_EVIDENCE_WORDS_PER_PAGE: int = _int("MIN_EVIDENCE_WORDS_PER_PAGE", 150)
     COMPANIES_HOUSE_API_KEY: str = os.getenv("COMPANIES_HOUSE_API_KEY", "").strip()
     CHARTS_ENABLED: bool = _bool("CHARTS_ENABLED", True)
@@ -82,6 +87,36 @@ settings = Settings()
 # THE LLM (Gemini) used by the main agent and all sub-agents
 # ------------------------------------------------------------------------------
 _llm_cache: dict[str, Any] = {}
+
+
+def _make_token_throttle(tokens_per_min: int):
+    """Callback that pauses before each model call so that input tokens in any 60 s window stay under the limit."""
+    import threading
+    import time
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    class TokenThrottle(BaseCallbackHandler):
+        raise_error = False
+        run_inline = True
+
+        def __init__(self):
+            self.window: list = []          # (timestamp, estimated tokens)
+            self.lock = threading.Lock()
+
+        def on_chat_model_start(self, serialized, messages, **kwargs):
+            chars = sum(len(str(getattr(m, "content", ""))) for batch in messages for m in batch)
+            need = max(1, chars // 3)       # conservative: ~3 characters per token (tables and numbers cost more)
+            while True:
+                with self.lock:
+                    now = time.time()
+                    self.window = [(t, n) for t, n in self.window if now - t < 60]
+                    if not self.window or sum(n for _, n in self.window) + need <= tokens_per_min:
+                        self.window.append((now, need))
+                        return
+                    wait = 60 - (now - self.window[0][0]) + 0.5
+                time.sleep(min(max(wait, 1.0), 30))
+
+    return TokenThrottle()
 
 
 def get_llm(model: Optional[Any] = None):
@@ -117,6 +152,7 @@ def get_llm(model: Optional[Any] = None):
         max_output_tokens=settings.MAX_OUTPUT_TOKENS,
         max_retries=settings.LLM_RETRIES,      # built-in backoff on 429 / 503
         rate_limiter=limiter,
+        callbacks=[_make_token_throttle(settings.TOKENS_PER_MIN)] if settings.TOKENS_PER_MIN > 0 else None,
     )
     _llm_cache[name] = llm_instance
     return llm_instance

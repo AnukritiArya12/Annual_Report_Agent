@@ -20,11 +20,13 @@ class IndiaBseNseConnector(SourceConnector):
         try:
             m_year = re.search(r"\b(20\d\d)\b", fy)
             target_year = m_year.group(1) if m_year else ""
+            fy_range = f"{int(target_year) - 1}-{target_year[-2:]}" if target_year else ""
 
             queries = [
-                f'"{company}" annual report filetype:pdf site:bseindia.com',
-                f'"{company}" annual report {target_year} filetype:pdf site:nseindia.com',
-                f'"{company}" financial statements {fy} site:bseindia.com OR site:nseindia.com'
+                f'"{company}" "annual report" {fy_range or target_year} filetype:pdf site:bseindia.com',
+                f'"{company}" "annual report" {fy_range or target_year} filetype:pdf site:nseindia.com',
+                f'"{company}" "integrated annual report" {fy_range or target_year} filetype:pdf',
+                f'"{company}" financial statements {fy} site:bseindia.com OR site:nseindia.com',
             ]
 
             seen_urls = set()
@@ -48,7 +50,9 @@ class IndiaBseNseConnector(SourceConnector):
                     period_match = bool(target_year and target_year in (title_text + " " + url))
 
                     if official_domain and is_pdf and entity_match:
-                        conf = 0.90 if period_match else 0.65
+                        low_blob = (url + " " + title).lower()
+                        is_press_or_intimation = any(w in low_blob for w in ("intimation", "press_release", "press-release", "outcome"))
+                        conf = 0.92 if (period_match and not is_press_or_intimation) else (0.55 if is_press_or_intimation else 0.70)
                         candidates.append(CandidateDocument(
                             url=url,
                             title=title or f"{company} Annual Report ({fy})",

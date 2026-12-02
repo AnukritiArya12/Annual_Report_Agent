@@ -17,12 +17,13 @@ def build_retrieval_tools(session: ReportSession) -> List[BaseTool]:
     """Create hybrid search and evidence capacity tools bound to `session`."""
 
     @tool
-    def search_evidence(query: str, k: int = 6) -> str:
+    def search_evidence(query: str, k: int = 10) -> str:
         """Hybrid search (SQLite FTS5 keyword + ChromaDB vector search with RRF and table boost).
 
         Returns company-matched evidence candidates with chunk_id, page, source document, and text.
         GUARDRAIL: Automatically drops chunks belonging to excluded/forbidden entities or unapproved domains.
         """
+        k = max(1, min(int(k), 12))          # keeps each tool result (and the context re-sent every step) small
         raw_hits = session.storage.search(query, k=max(1, k * 2))
         results = []
         reg = load_register(session.run_dir)
@@ -47,7 +48,7 @@ def build_retrieval_tools(session: ReportSession) -> List[BaseTool]:
                 "source_tier": reg.get(chunk.doc_id, {}).get("tier"),
                 "source_use": reg.get(chunk.doc_id, {}).get("usable_for", ""),
                 "score": round(float(score), 4),
-                "text": sanitize_untrusted(chunk.text)[:1600],
+                "text": sanitize_untrusted(chunk.text)[:max(400, int(getattr(settings, "SEARCH_CHUNK_CHARS", 1600)))],
             })
             if len(results) >= k:
                 break
