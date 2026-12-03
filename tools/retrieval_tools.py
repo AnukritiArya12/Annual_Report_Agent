@@ -17,7 +17,7 @@ def build_retrieval_tools(session: ReportSession) -> List[BaseTool]:
     """Create hybrid search and evidence capacity tools bound to `session`."""
 
     @tool
-    def search_evidence(query: str, k: int = 10) -> str:
+    def search_evidence(query: str, k: int = 6) -> str:
         """Hybrid search (SQLite FTS5 keyword + ChromaDB vector search with RRF and table boost).
 
         Returns company-matched evidence candidates with chunk_id, page, source document, and text.

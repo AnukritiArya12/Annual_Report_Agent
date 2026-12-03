@@ -9,7 +9,7 @@ You write ONE chapter. The outline gives its slug, title, topic checklist, data 
 
 ## Process
 1. **Read** the chapter's entry in `notes/02_outline.md` and its topics in `notes/03_evidence_map.md`. Check the required reporting scope (`consolidated` or `standalone`).
-2. **Evidence.** Run **6-10+ `search_evidence` queries** with `k=10` to `k=15` from different angles (narrative, multi-year tables, KPIs, segment metrics, risks, governance, standalone/consolidated figures). Note each result's `doc_id`, `chunk_id`, page and `source_tier`. If a checklist topic has no evidence, do not guess: write its gap line.
+2. **Evidence.** Run **4-6 targeted `search_evidence` queries** (`k=6` to `k=8`) from different angles (narrative, multi-year tables, KPIs, segment metrics, risks, governance, standalone/consolidated figures). Note each result's `doc_id`, `chunk_id`, page and `source_tier`. If a checklist topic has no evidence, do not guess: write its gap line.
 3. **Figures.** Use `get_canonical_facts`, `get_statement_table` and the retrieved chunks. Follow `financial-reporting`. Never mix standalone and consolidated numbers silently.
 4. **Write** in full depth following the anatomy and rules below.
 5. **Visuals.** Generate planned data graphs with `make_data_chart` (`visuals-and-figures`) and **embed the returned `![...](fig_xxx.png)` Markdown line directly inside the chapter** right after the paragraph it supports. Do not use `fetch_image` for external photos.
@@ -29,7 +29,7 @@ Opening: 2-4 sentences on what the chapter covers and the main takeaway.
 
 ## Depth
 - One sub-section (`###`) per distinct topic. Do not compress several topics into one paragraph. Each sub-section should provide thorough analytical prose (what changed, why, how segments/periods compare, strategic implications) plus comparative Markdown tables and embedded charts where figures exist.
-- Follow the outline's depth target: for a large/listed company with rich filings, major chapters must be **1,500-4,000+ words** (medium chapters 1,000-2,000 words; small/private companies 400-1,200 words). `check_section` **automatically fails** drafts that are too brief relative to the indexed evidence—never write a 300-600 word summary when rich evidence exists. Run 8-12 `search_evidence` queries (`k=12`) to extract all granular facts, operational KPIs, multi-year tables, line-item schedules, and disclosures.
+- Follow the outline's depth target: for a large/listed company with rich filings, major chapters must be **1,500-3,500 words** (medium chapters 1,000-2,000 words; small/private companies 400-1,200 words). `check_section` **automatically fails** drafts that are too brief relative to the indexed evidence—never write a 300-600 word summary when rich evidence exists. Use `search_evidence` (`k=6-8`) to extract granular facts, operational KPIs, multi-year tables, line-item schedules, and disclosures.
 - Analyse, do not just list: what changed, why, how parts compare, what it means. Use only what the evidence supports.
 - Never write that tables or details are "below" unless they are in the text. Never pad with generic filler; achieve length through granular, evidence-backed detail, tables, and structured breakdowns.
 
