@@ -182,7 +182,15 @@ def run_agent_cli(
         "Continue from the current checkpoint on resume."
     )
 
-    inputs = None if resume else {"messages": [{"role": "user", "content": initial_prompt}]}
+    has_checkpoint = False
+    if resume:
+        try:
+            st = agent.get_state(config)
+            has_checkpoint = bool(st and getattr(st, "values", None) and st.values.get("messages"))
+        except Exception:
+            has_checkpoint = False
+
+    inputs = None if (resume and has_checkpoint) else {"messages": [{"role": "user", "content": initial_prompt}]}
 
     # 4. Stream graph events and handle human-in-the-loop interrupts
     print("[*] Starting DeepAgent execution loop...")

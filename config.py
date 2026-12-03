@@ -105,7 +105,8 @@ def _make_token_throttle(tokens_per_min: int):
 
         def on_chat_model_start(self, serialized, messages, **kwargs):
             chars = sum(len(str(getattr(m, "content", ""))) for batch in messages for m in batch)
-            need = max(1, chars // 3)       # conservative: ~3 characters per token (tables and numbers cost more)
+            # Include ~15k token overhead for tool schemas/metadata not in m.content
+            need = max(1, chars // 3) + 15000
             while True:
                 with self.lock:
                     now = time.time()
